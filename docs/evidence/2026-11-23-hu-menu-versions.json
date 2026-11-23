@@ -1,0 +1,20 @@
+{
+  "received_on": "2026-11-23",
+  "capture_date": "unknown",
+  "source": "Two images supplied by owner in chat",
+  "status": "confirmed-visible-text",
+  "telephone": "TB-007.030.001",
+  "media": "MB-007.030.001",
+  "comparison": {
+    "prior_measurement_date": "2026-11-16",
+    "btld_version": "007.030.001",
+    "swfl_version": "007.030.001",
+    "numeric_versions_match": true,
+    "component_identity_proven": false
+  },
+  "anonymization": {
+    "vin_omitted": true,
+    "original_images_published": false,
+    "note": "Selected transcription only; original photos retained in private vehicle dossier."
+  }
+}
