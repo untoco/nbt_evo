@@ -28,5 +28,11 @@
     "serial_numbers_mac_and_barcodes_omitted": true,
     "images_published": false,
     "originals_location": "Private vehicle dossier"
+  },
+  "owner_followup": {
+    "received_on": "2026-11-26",
+    "status": "owner-reported direct inspection",
+    "observation": "Nothing is connected to the connector identified by the owner as OABR.",
+    "scope": "Current connector occupancy reported by owner; original retrofit wiring history, pinout, alternate Ethernet paths and causal link to SSH failure not established."
   }
 }
