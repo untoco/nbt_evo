@@ -1,0 +1,100 @@
+{
+  "received_on": "2026-11-26",
+  "capture_date": "unknown",
+  "source_status": "owner-reported terminal output",
+  "comparison_status": "confirmed by local byte comparison",
+  "baseline": "2026-11-16-enet-identification.json",
+  "gateway": "169.254.1.47",
+  "baseline_gateway": "169.254.97.91",
+  "comparisons": [
+    {
+      "ecu": "ZGW",
+      "did": "0x100B",
+      "unchanged": true
+    },
+    {
+      "ecu": "HU",
+      "did": "0xF187",
+      "unchanged": true
+    },
+    {
+      "ecu": "HU",
+      "did": "0xF189",
+      "unchanged": true
+    },
+    {
+      "ecu": "HU",
+      "did": "0xF101",
+      "unchanged": true
+    },
+    {
+      "ecu": "KOMBI",
+      "did": "0xF187",
+      "unchanged": true
+    },
+    {
+      "ecu": "KOMBI",
+      "did": "0xF189",
+      "unchanged": true
+    },
+    {
+      "ecu": "KOMBI",
+      "did": "0xF101",
+      "unchanged": true
+    }
+  ],
+  "scope": "Same returned identifiers and negative responses; no proof of SSH, direct HU Ethernet, unchanged coding data or unchanged ECU physical hardware.",
+  "anonymization": {
+    "raw_values_omitted": true,
+    "vin_mac_and_unique_gateway_data_omitted": true,
+    "note": "Reviewed derived summary; supplied raw output retained only in ignored research."
+  },
+  "identifiers": {
+    "HU": [
+      {
+        "class": "BTLD",
+        "class_raw": 6,
+        "id": "00001ffd",
+        "version": "007.030.001"
+      },
+      {
+        "class": "HWEL",
+        "class_raw": 1,
+        "id": "00002fc3",
+        "version": "001.004.001"
+      },
+      {
+        "class": "CAFD",
+        "class_raw": 5,
+        "id": "00001ef6",
+        "version": "006.052.007"
+      }
+    ],
+    "KOMBI": [
+      {
+        "class": "HWEL",
+        "class_raw": 1,
+        "id": "000010f7",
+        "version": "002.001.113"
+      },
+      {
+        "class": "HWEL",
+        "class_raw": 1,
+        "id": "000009c6",
+        "version": "002.001.010"
+      },
+      {
+        "class": "BTLD",
+        "class_raw": 6,
+        "id": "00001107",
+        "version": "002.006.114"
+      },
+      {
+        "class": "CAFD",
+        "class_raw": 5,
+        "id": "000009c8",
+        "version": "006.000.031"
+      }
+    ]
+  }
+}
