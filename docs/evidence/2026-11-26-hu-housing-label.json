@@ -1,0 +1,32 @@
+{
+  "received_on": "2026-11-26",
+  "capture_date": "unknown",
+  "source": "Three owner-supplied photos of HU housing and connectors",
+  "status": "confirmed visible markings",
+  "manufacturer": "Harman Becker Automotive Systems GmbH",
+  "manufacturing_country_label": "Germany",
+  "model": "NBT EVO HU",
+  "model_number": "HB B241 EC:141",
+  "housing_hw_label": "4.1",
+  "bmw_part_number": "65125A08150",
+  "regional_version_label": "ECE",
+  "date_label_verbatim": "3/20",
+  "date_format": "not established",
+  "electrical_rating_label": {
+    "voltage_dc_v": 12,
+    "current_a": 12,
+    "actual_consumption_measured": false
+  },
+  "connector_observation": "Main HU socket and harness plug shown disconnected. Area below main socket obscured by loose plug/perspective; prior assembled Ethernet connection unknown.",
+  "limits": [
+    "CPU, RAM, storage and PCB not measured",
+    "Housing HW label not equated to diagnostic HWEL version",
+    "No conclusion about absent Ethernet wiring or SSH failure cause",
+    "Label logos do not prove enabled radio features or audio amplifier configuration"
+  ],
+  "anonymization": {
+    "serial_numbers_mac_and_barcodes_omitted": true,
+    "images_published": false,
+    "originals_location": "Private vehicle dossier"
+  }
+}
