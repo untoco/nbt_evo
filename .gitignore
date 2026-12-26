@@ -11,3 +11,7 @@ __pycache__/
 *.pem
 *.key
 /config/nbt/*.local.yml
+/apps/
+/automation/
+/config/
+/releases/**/.*.tmp

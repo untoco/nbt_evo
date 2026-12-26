@@ -2,6 +2,7 @@
 """Check tracked files before publishing. Does not inspect ignored private data."""
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 
@@ -12,7 +13,7 @@ def issues(path, raw):
     result = []
     if path.startswith(('research/', 'private/', '.build/', 'tools/qnx/', 'tools/qnx-deps/')) or path.endswith(('.local.json', '.local.yml')):
         result.append('private path')
-    if b'\x00' in raw:
+    if b'\x00' in raw and not re.fullmatch(r'releases/pulse/[0-9]+[.][0-9]+[.][0-9]+/pulse', path):
         result.append('binary input requires separate review')
     # VINs can occur as readable text or inside a contiguous hexadecimal response.
     samples = [raw]
@@ -32,8 +33,22 @@ def issues(path, raw):
 
 def main():
     failures = []
+    sys.path.insert(0, str(ROOT / 'tools'))
+    load = runpy.run_path(str(ROOT / 'tools/nbt-deploy'))['release']
     names = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')
     for name in filter(None, names):
+        if name.startswith('releases/'):
+            folder = Path(name).parent
+            if (not re.fullmatch(r'releases/pulse/[0-9]+[.][0-9]+[.][0-9]+', str(folder))
+                    or Path(name).name not in ('pulse', 'SHA256SUMS')
+                    or any(str(folder / f) not in names or (ROOT / folder / f).is_symlink()
+                           for f in ('pulse', 'SHA256SUMS'))):
+                failures.append(f'{name}: unexpected or incomplete release')
+            elif name.endswith('/pulse'):
+                try:
+                    load(ROOT / folder)
+                except (OSError, ValueError) as error:
+                    failures.append(f'{name}: {error}')
         for problem in issues(name, (ROOT / name).read_bytes()):
             failures.append(f'{name}: {problem}')
     print('\n'.join(failures) if failures else 'Public tracked-file checks passed.')

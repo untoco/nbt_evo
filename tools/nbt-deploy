@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Stage a Pulse release or run it temporarily on a parked NBT Evo."""
+import argparse
+import hashlib
+import ipaddress
+from pathlib import Path
+import re
+import secrets
+import shlex
+import struct
+import subprocess
+import tempfile
+
+from nbt_keychain import ssh_command
+
+ROOT = Path(__file__).resolve().parents[1] / 'releases/pulse'
+
+
+def checksum(data):
+    if (len(data) < 52 or data[:6] != b'\x7fELF\x01\x01' or
+            struct.unpack_from('<H', data, 16)[0] not in (2, 3) or
+            struct.unpack_from('<H', data, 18)[0] != 40 or
+            b'/usr/lib/ldqnx.so.2\0' not in data or b'Pulse self-test OK\0' not in data):
+        raise ValueError('Expected a Pulse QNX ARM ELF with self-test')
+    return hashlib.sha256(data).hexdigest() + '  pulse\n'
+
+
+def release(folder, source=None):
+    if source:
+        data = source.read_bytes()
+        digest = checksum(data)
+        folder.mkdir(parents=True, exist_ok=False)
+        (folder / 'pulse').write_bytes(data)
+        (folder / 'SHA256SUMS').write_text(digest)
+    if not folder.is_dir():
+        raise ValueError(f'No release at {folder}')
+    data = (folder / 'pulse').read_bytes()
+    if checksum(data) != (folder / 'SHA256SUMS').read_text():
+        raise ValueError('Pulse SHA-256 mismatch')
+    return data
+
+
+def deploy(ip, data, mode):
+    path = '/ramdisk/mm/pulse-' + secrets.token_hex(10)
+    print('Temporary HU directory:', path, flush=True)
+    with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+        ssh = ssh_command(ip) + ['-T', '-o', 'HostKeyAlgorithms=+ssh-rsa',
+              '-o', 'ControlMaster=auto', '-o', 'ControlPersist=30',
+              '-o', 'ControlPath=' + tmp + '/socket', 'root@' + ip]
+
+        def remote(script, payload=b''):
+            cmd = 'on -f hu-omap sh -c ' + shlex.quote(script)
+            return subprocess.check_output(ssh + [cmd], input=payload, timeout=40)
+
+        remote('test "$(uname -s)" = QNX && test "$(uname -r)" = 6.5.0 && '
+               'test "$(uname -m)" = TI-OMAP5432-uEVM && '
+               f'umask 077 && mkdir {path}')
+        try:
+            if remote(f'cd {path} && cat > pulse && cat pulse', data) != data:
+                raise ValueError('HU readback mismatch, launch cancelled')
+            start = (f'cd {path} && chmod 700 pulse && '
+                     'export LD_LIBRARY_PATH=/opt/sys/lib:/usr/lib:/lib:/boot/lib && ')
+            if remote(start + './pulse --self-test').strip() != b'Pulse self-test OK':
+                raise ValueError('Unexpected Pulse self-test response')
+            print('Pulse self-test OK')
+            if mode == 'demo':
+                print(remote(start + './pulse --demo').decode(errors='replace'))
+        finally:
+            remote(f'cd {path} && rm -f pulse && cd / && rmdir {path}')
+            print('Temporary files removed')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='action', required=True)
+    for name in ('export', 'check', 'test', 'demo'):
+        sub = commands.add_parser(name)
+        if name == 'export':
+            sub.add_argument('source', type=Path)
+        sub.add_argument('version')
+        if name in ('test', 'demo'):
+            sub.add_argument('ip', type=ipaddress.IPv4Address)
+    args = parser.parse_args()
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', args.version):
+        parser.error('Expected VERSION as X.Y.Z')
+    try:
+        data = release(ROOT / args.version, getattr(args, 'source', None))
+        print(checksum(data).strip(), flush=True)
+        if args.action in ('test', 'demo'):
+            deploy(str(args.ip), data, args.action)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        parser.exit(1, f'{error}\n')
+
+
+if __name__ == '__main__':
+    main()

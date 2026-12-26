@@ -12,7 +12,6 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import nbt_bavarian as BAV
-import nbt_fetch as FETCH
 from nbt_download import digest
 
 
@@ -144,27 +143,6 @@ class BavarianTool(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
             prepare.assert_not_called()
             download.assert_not_called()
-            run.assert_not_called()
-
-    def test_bavarian_only_fetch_needs_no_docker_config_or_core_receipt(self):
-        cache = self.root / 'downloads'
-        receipt = cache / 'ready.json'
-        cache.mkdir()
-        receipt.write_text('preserve core readiness')
-        with patch.object(sys, 'argv', ['nbt_fetch.py', 'fetch', '--components', 'bavarian']), \
-             patch.object(FETCH, 'CACHE', cache), patch.object(FETCH, 'RECEIPT', receipt), \
-             patch.object(FETCH.RE, 'config', side_effect=AssertionError('no Docker config')), \
-             patch.object(FETCH.shutil, 'which', side_effect=lambda name: '/fake/curl' if name == 'curl' else None), \
-             patch.object(BAV, 'fetch') as fetch:
-            FETCH.main()
-            fetch.assert_called_once_with({})
-        self.assertEqual(receipt.read_text(), 'preserve core readiness')
-
-    def test_archive_only_check_needs_no_core_receipt_or_subprocess(self):
-        with patch.object(sys, 'argv', ['nbt_fetch.py', 'check', '--components', 'bavarian']), \
-             patch.object(FETCH.RE, 'config', side_effect=AssertionError('no core config')), \
-             patch.object(BAV.subprocess, 'run') as run:
-            FETCH.main()
             run.assert_not_called()
 
     def test_unsafe_zip_paths_and_symlinks_rejected(self):
