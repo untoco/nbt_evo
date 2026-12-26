@@ -5,13 +5,16 @@ import argparse
 import ipaddress
 import os
 
+from nbt_keychain import ssh_command
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ip', type=ipaddress.IPv4Address, help='head unit IPv4 address')
     args = parser.parse_args()
     try:
-        os.execvp('ssh', ['ssh', '-o', 'HostKeyAlgorithms=+ssh-rsa', f'root@{args.ip}'])
+        command = ssh_command(str(args.ip))
+        os.execvp(command[0], command + ['-o', 'HostKeyAlgorithms=+ssh-rsa', f'root@{args.ip}'])
     except OSError as error:
         parser.exit(1, f'{parser.prog}: {error}\n')
 

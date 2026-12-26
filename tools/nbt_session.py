@@ -20,6 +20,7 @@ import tempfile
 from zoneinfo import ZoneInfo
 
 import enet_identify as enet
+from nbt_keychain import ssh_command
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "config/nbt/session.example.json"
@@ -202,7 +203,8 @@ class SSH:
         self.destination = f"{config['user']}@{address}"
         self.directory = tempfile.TemporaryDirectory(prefix="nbt-ssh-", dir="/tmp")
         self.control = Path(self.directory.name) / "socket"
-        self.options = ["ssh", "-T", "-p", str(config["port"]),
+        self.options = ssh_command(address, config["user"], config["port"])
+        self.options += ["-T", "-p", str(config["port"]),
                         "-o", f"ConnectTimeout={config['connect_timeout']}",
                         "-o", "ControlMaster=auto", "-o", "ControlPersist=30",
                         "-o", f"ControlPath={self.control}"]
