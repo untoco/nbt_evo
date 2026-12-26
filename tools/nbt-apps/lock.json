@@ -1,0 +1,6 @@
+{
+  "sdk": "31935a93d7effbf64eeba9137365cddc5d7aaf60",
+  "manager": "72193693a120409bcd68359314d6bdaf4d50f7f7",
+  "toolchain": "https://github.com/NBTFoundry/toolchains/releases/download/v1.6.0/nbt-toolchain-1.6.0-linux-x86_64.tar.xz",
+  "sha256": "65e501216291f72d171ae5c1041669c43c255d7c96c7185bdd76756d2a611924"
+}

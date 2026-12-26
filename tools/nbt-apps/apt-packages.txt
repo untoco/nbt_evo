@@ -1,0 +1,16 @@
+build-essential
+binutils
+python3
+python3-pil
+libx11-dev
+libegl-dev
+libgles-dev
+libegl-mesa0
+libgl1-mesa-dri
+xvfb
+xauth
+openssl
+zstd
+xz-utils
+libzstd1
+libtinfo6

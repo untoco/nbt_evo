@@ -24,3 +24,10 @@
     chdir: "{{ repo_root }}"
   changed_when: true
   when: image_result.item.component == 're'
+
+- name: Build native application environment from verified inputs
+  ansible.builtin.command:
+    argv: ["{{ nbt_python }}", tools/nbt_apps.py, build]
+    chdir: "{{ repo_root }}"
+  changed_when: true
+  when: image_result.item.component == 'apps'

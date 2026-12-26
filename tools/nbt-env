@@ -3,13 +3,18 @@ set -euo pipefail
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
 action="${1:-help}"
 if [ "$#" -gt 0 ]; then shift; fi
+if [ "${1:-}" = --components ] && [ "${2:-}" = apps ]; then
+    shift 2
+    if [ "$action" = fetch ]; then exec python3 "$repo_dir/tools/nbt_apps.py" fetch "$@"; fi
+    set -- -e '{"nbt_components":["apps"]}' "$@"
+fi
 case "$action" in
     fetch) exec python3 "$repo_dir/tools/nbt_fetch.py" fetch "$@" ;;
     setup) ;;
     check) set -- --tags verify "$@" ;;
     plan) set -- --list-tasks "$@" ;;
     help|--help|-h)
-        printf 'Usage: tools/nbt-env {fetch|setup|check|plan} [ansible-playbook options]\n'
+        printf 'Usage: tools/nbt-env {fetch|setup|check|plan} [--components apps] [ansible-playbook options]\n'
         exit 0 ;;
     *) printf 'Unknown action: %s\n' "$action" >&2; exit 2 ;;
 esac

@@ -42,6 +42,11 @@ class EnvironmentLauncher(unittest.TestCase):
                 self.assertIn(str(root / 'automation/ansible/environment.yml'), data['args'])
             return proc, data
 
+    def test_apps_selection(self):
+        proc, data = self.invoke('setup', extra=('--components', 'apps'))
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(json.loads(data['args'][-1]), {'nbt_components': ['apps']})
+
     def test_check_runs_only_verification_and_preserves_extra_arguments(self):
         proc, data = self.invoke('check', extra=('-e', '{"nbt_offline":true}'))
         self.assertEqual(proc.returncode, 0, proc.stderr)

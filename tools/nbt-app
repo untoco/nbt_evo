@@ -1,0 +1,42 @@
+#!/bin/bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$root/.build/apps/pulse"
+keys="$root/private/pulse"
+image=nbt-evo-apps:0.27.0-1
+mkdir -p "$out"
+run=(docker run --rm --pull never --network none --platform linux/amd64)
+work=("${run[@]}" -v "$root/apps/pulse:/app:ro" -v "$out:/out" "$image")
+case "${1:-}" in
+    preview|test)
+        rm -f "$out/pulse.png"
+        "${work[@]}" sh -ec 'make host && xvfb-run -a -s "-screen 0 1280x480x24" python3 /opt/smoke.py'
+        echo "$out/pulse.png"
+        if [ "$1" = test ]; then
+            "${work[@]}" sh -ec 'make native && sh /opt/package.sh 0.1.0 1 test'
+        fi ;;
+    build)
+        "${work[@]}" make native
+        echo "$out/pulse" ;;
+    keygen)
+        umask 077
+        mkdir -p "$keys"
+        if [ -e "$keys/signing.pem" ] || [ -e "$keys/public.pem" ]; then
+            echo "Key already exists. Keep the original key for updates." >&2; exit 1
+        fi
+        "${run[@]}" -v "$keys:/keys" "$image" sh -ec '
+            umask 077
+            set -C
+            openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 > /keys/signing.pem
+            openssl pkey -in /keys/signing.pem -pubout > /keys/public.pem
+            openssl pkey -in /keys/signing.pem -pubout -outform DER | sha256sum'
+        echo "$keys/public.pem" ;;
+    package)
+        [[ ${2:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && ${3:-} =~ ^[1-9][0-9]*$ && $# = 3 ]] || {
+            echo 'Usage: tools/nbt-app package VERSION SEQUENCE' >&2; exit 2; }
+        test -f "$keys/signing.pem" || { echo 'Missing signing key. Run tools/nbt-app keygen once.' >&2; exit 1; }
+        test ! -e "$out/pulse-$2-$3.nbt" || { echo 'Package already exists' >&2; exit 1; }
+        "${work[@]}" make native
+        "${run[@]}" -v "$out:/out" -v "$keys/signing.pem:/signing.pem:ro" "$image" sh /opt/package.sh "$2" "$3" release ;;
+    *) echo 'Usage: tools/nbt-app {preview|build|test|keygen|package VERSION SEQUENCE}' >&2; exit 2 ;;
+esac

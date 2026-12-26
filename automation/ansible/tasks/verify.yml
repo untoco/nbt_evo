@@ -112,6 +112,13 @@
   changed_when: false
   when: "'re' in nbt_components"
 
+- name: Test desktop rendering and native packaging without vehicle access
+  ansible.builtin.command:
+    argv: [tools/nbt-app, test]
+    chdir: "{{ repo_root }}"
+  changed_when: false
+  when: "'apps' in nbt_components"
+
 - name: Record successful verification
   ansible.builtin.copy:
     content: >-

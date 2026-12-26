@@ -26,7 +26,7 @@
     that:
       - nbt_components is sequence and nbt_components is not string
       - nbt_components | length > 0
-      - nbt_components | difference(['dev', 'qnx', 're']) | length == 0
+      - nbt_components | difference(['dev', 'qnx', 're', 'apps']) | length == 0
       - nbt_offline is boolean
       - nbt_rebuild is boolean
       - not (nbt_offline and nbt_rebuild)
@@ -85,6 +85,7 @@
   ansible.builtin.set_fact:
     selected_images: >-
       {{ ([{'component': 'dev', 'image': nbt_dev_image, 'arch': 'amd64'}] if 'dev' in nbt_components else [])
+      + ([{'component': 'apps', 'image': 'nbt-evo-apps:0.27.0-1', 'arch': 'amd64'}] if 'apps' in nbt_components else [])
       + ([{'component': 'qnx', 'image': nbt_qnx_image, 'arch': 'arm64'}] if 'qnx' in nbt_components else [])
       + ([{'component': 're', 'image': re_settings.image, 'arch': 'arm64'}] if 're' in nbt_components else []) }}
 
