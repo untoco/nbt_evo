@@ -4,7 +4,7 @@ Pulse — тестовый экран 1280×480. Приложение собир
 
 ## Подготовка на Mac
 
-Нужны Apple Silicon, Python 3.11+, Git, curl, Ansible и запущенный Docker с linux/amd64 и доступом к каталогу проекта. Выполните из корня проекта.
+Нужны Apple Silicon, Python 3.11+, Git, curl, Ansible и запущенный Docker с linux/amd64. Для apps общая папка с Colima не требуется. Docker получает файлы через клиент, образ собирается из локальных контекстов BuildKit. Выполните из корня проекта.
 
 ```sh
 ./tools/nbt-env fetch --components apps &&

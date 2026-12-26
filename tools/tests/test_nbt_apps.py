@@ -31,27 +31,45 @@ class Apps(unittest.TestCase):
                     apps.check()
                 run.assert_not_called()
 
+    def test_apt_copy_incomplete_keeps_previous_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'apt').mkdir()
+            previous = root / 'apt/previous'
+            previous.touch()
+            with patch.object(apps, 'DATA', root), patch.object(
+                    apps.subprocess, 'check_output', return_value='cid') as create, patch.object(
+                    apps, 'run') as run, patch.object(apps.subprocess, 'run') as cleanup:
+                with self.assertRaisesRegex(ValueError, 'incomplete APT'):
+                    apps.fetch_apt()
+                self.assertNotIn('-v', create.call_args.args[0])
+                self.assertEqual(run.call_args.args[0][:3], ['docker', 'cp', 'cid:/cache'])
+                self.assertEqual(cleanup.call_args.args[0], ['docker', 'rm', '-f', 'cid'])
+                self.assertTrue(previous.exists())
+
     def test_test_container_never_receives_signing_key(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'tools').mkdir()
             cli = root / 'tools/nbt-app'
             shutil.copy2(TOOLS / 'nbt-app', cli)
+            shutil.copytree(TOOLS.parent / 'apps/pulse', root / 'apps/pulse')
             fake = root / 'docker'
-            fake.write_text('#!/bin/sh\necho "$@" >> "$TRACE"\n')
+            fake.write_text('#!/bin/sh\necho "$@" >> "$TRACE"\ncat\n')
             fake.chmod(0o755)
             trace = root / 'trace'
             env = dict(os.environ, PATH=tmp + ':' + os.environ['PATH'], TRACE=str(trace))
             subprocess.run([cli, 'test'], check=True, env=env, capture_output=True)
-            commands = trace.read_text().splitlines()
+            commands = [line for line in trace.read_text().split('run --rm') if line]
             self.assertEqual(len(commands), 2)
             for cmd in commands:
                 self.assertIn('--pull never --network none', cmd)
                 self.assertNotIn('signing.pem', cmd)
+                self.assertNotIn(' -v ', cmd)
             self.assertIn('make native', commands[-1])
             self.assertNotEqual(subprocess.run([cli, 'package', '1.0.0', '1'],
                                                env=env, capture_output=True).returncode, 0)
-            self.assertEqual(trace.read_text().splitlines(), commands)
+            self.assertEqual(trace.read_text().count('run --rm'), 2)
 
     @unittest.skipUnless(shutil.which('openssl') and shutil.which('zstd'), 'OpenSSL and zstd required')
     def test_signed_fixture_and_changed_payload(self):

@@ -4,6 +4,7 @@ import fcntl
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 import sys
 
 from nbt_fetch import CACHE, ROOT, download, image_info, run, snapshot
@@ -37,6 +38,44 @@ def inputs():
     return snapshot([DATA, *recipes, ROOT / 'tools/nbt-prefetch.sh', Path(__file__).resolve()])
 
 
+def fetch_apt():
+    # The Docker daemon may run in a VM without a shared host filesystem.
+    apt = DATA / 'apt'
+    apt.mkdir(exist_ok=True)
+    command = """set -eu
+        test -s /prefetch.sh && test -s /apt-packages.txt || exit 2
+        mkdir -p /recipes /cache /var/lib/apt/lists/partial /var/cache/apt/archives/partial
+        mv /apt-packages.txt /recipes/
+        sh /prefetch.sh apt
+        mv /var/lib/apt/lists /cache/lists
+        mv /var/cache/apt/archives /cache/archives
+        chmod -R a+rX /cache
+    """
+    cid = subprocess.check_output(['docker', 'create', '--pull', 'never', '--platform',
+                                   'linux/amd64', BASE, 'sh', '-ec', command], text=True).strip()
+    try:
+        run(['docker', 'cp', ROOT / 'tools/nbt-prefetch.sh', cid + ':/prefetch.sh'])
+        run(['docker', 'cp', RECIPE / 'apt-packages.txt', cid + ':/apt-packages.txt'])
+        for name, target in [('lists', '/var/lib/apt'), ('archives', '/var/cache/apt')]:
+            if (apt / name).is_dir():
+                run(['docker', 'cp', apt / name, cid + ':' + target + '/'])
+        run(['docker', 'start', '-a', cid])
+        with tempfile.TemporaryDirectory(dir=DATA) as stage:
+            received = Path(stage) / 'new'
+            run(['docker', 'cp', cid + ':/cache', received])
+            if not any((received / 'archives').glob('*.deb')) or not any((received / 'lists').glob('*_InRelease')):
+                raise ValueError('Docker returned incomplete APT archives or indexes')
+            # Replace only the generated cache after checking both directories.
+            apt.rename(Path(stage) / 'previous')
+            try:
+                received.rename(apt)
+            except OSError:
+                (Path(stage) / 'previous').rename(apt)
+                raise
+    finally:
+        subprocess.run(['docker', 'rm', '-f', cid], stdout=subprocess.DEVNULL)
+
+
 def fetch():
     DATA.mkdir(parents=True, exist_ok=True)
     READY.unlink(missing_ok=True)
@@ -52,14 +91,7 @@ def fetch():
             raise ValueError('Missing SDK gitlink ' + path)
         archive(repo, entry[2], 'sdk/' + path, name)
     archive('NBTFoundry/manager', lock['manager'], 'manager', 'manager', ['tools'])
-    for folder in ('lists', 'archives'):
-        (DATA / 'apt' / folder / 'partial').mkdir(parents=True, exist_ok=True)
-    run(['docker', 'run', '--rm', '--pull', 'never', '--platform', 'linux/amd64',
-         '-v', f'{DATA}/apt:/cache', '-v', f'{DATA}/apt/lists:/var/lib/apt/lists',
-         '-v', f'{DATA}/apt/archives:/var/cache/apt/archives', '-v', f'{RECIPE}:/recipes:ro',
-         '-v', f'{ROOT}/tools/nbt-prefetch.sh:/prefetch.sh:ro', BASE, 'sh', '/prefetch.sh', 'apt'])
-    if not any((DATA / 'apt/archives').glob('*.deb')):
-        raise ValueError('APT cache is empty')
+    fetch_apt()
     temp = READY.with_suffix('.tmp')
     temp.write_text(json.dumps(inputs(), indent=2))
     temp.replace(READY)

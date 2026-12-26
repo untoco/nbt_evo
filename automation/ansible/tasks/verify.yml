@@ -38,6 +38,7 @@
       - -c
       - test -f /work/tools/nbt_session.py
   changed_when: false
+  when: nbt_components | difference(['apps']) | length > 0
 
 - name: Check general development tools
   ansible.builtin.command:
