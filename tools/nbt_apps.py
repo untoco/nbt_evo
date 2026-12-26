@@ -76,12 +76,26 @@ def fetch_apt():
         subprocess.run(['docker', 'rm', '-f', cid], stdout=subprocess.DEVNULL)
 
 
+def check_docker_space():
+    # Host disk statistics do not reflect the Docker VM or its reserved blocks.
+    output = subprocess.check_output(
+        ['docker', 'run', '--rm', '--pull', 'never', '--network', 'none',
+         '--platform', 'linux/amd64', '--user', '_apt', BASE, 'df', '-Pk', '/tmp'],
+        text=True)
+    available = int(output.splitlines()[-1].split()[3])
+    if available <= 0:
+        raise ValueError('Docker /tmp has no free space for _apt. Check docker system df '
+                         'and free Docker storage before retrying.')
+    print(f'Docker /tmp available: {available / 1024**2:.2f} GiB', flush=True)
+
+
 def fetch():
     DATA.mkdir(parents=True, exist_ok=True)
-    READY.unlink(missing_ok=True)
     lock = json.loads((RECIPE / 'lock.json').read_text())
     if not image_info(BASE, 'amd64'):
         run(['docker', 'pull', '--platform', 'linux/amd64', BASE])
+    check_docker_space()
+    READY.unlink(missing_ok=True)
     download(lock['toolchain'], DATA / 'llvm.tar.xz', lock['sha256'])
     sdk = archive('NBTFoundry/sdk', lock['sdk'], 'sdk', 'sdk')
     for name, repo in MODULES.items():
@@ -120,6 +134,7 @@ def main():
             return
         check()
         if args.action == 'build':
+            check_docker_space()
             run(['docker', 'build', '--network', 'none', '--platform', 'linux/amd64',
                  '--build-context', 'inputs=' + str(DATA), '-t', IMAGE, str(RECIPE)])
 

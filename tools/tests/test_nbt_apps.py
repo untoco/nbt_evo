@@ -20,6 +20,22 @@ verify = runpy.run_path(str(TOOLS / 'nbt-apps/verify.py'))['verify']
 
 
 class Apps(unittest.TestCase):
+    def test_full_docker_disk_stops_fetch_before_download(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / 'apps.json'
+            receipt.touch()
+            with patch.multiple(apps, READY=receipt, DATA=Path(tmp)), patch.object(
+                    apps, 'image_info', return_value=True), patch.object(
+                    apps.subprocess, 'check_output', return_value='overlay 100 95 0 100% /\n') as probe, patch.object(
+                    apps, 'download') as download:
+                with self.assertRaisesRegex(ValueError, 'no free space for _apt'):
+                    apps.fetch()
+                self.assertIn('--pull never --network none', ' '.join(probe.call_args.args[0]))
+                download.assert_not_called()
+                self.assertTrue(receipt.exists())
+                probe.return_value = 'overlay 100 45 50 45% /\n'
+                apps.check_docker_space()
+
     def test_inventory_rejects_changes_without_fetch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
