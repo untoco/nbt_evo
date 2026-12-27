@@ -28,6 +28,24 @@ class Deployment(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'mismatch'):
                 api['release'](folder)
 
+    def test_local_demo_validates_before_ssh_and_skips_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / 'pulse'
+            args = ['nbt-deploy', 'demo-local', str(src), '192.0.2.1']
+            with patch.object(sys, 'argv', args), patch.dict(api['main'].__globals__, ROOT=None), \
+                    patch.object(subprocess, 'check_output') as remote:
+                src.write_bytes(b'wrong')
+                with self.assertRaises(SystemExit):
+                    api['main']()
+                remote.assert_not_called()
+                data = (b'\x7fELF\x01\x01' + bytes(10) + b'\x02\0\x28\0' +
+                        bytes(32) + b'/usr/lib/ldqnx.so.2\0Pulse self-test OK\0')
+                src.write_bytes(data)
+                remote.side_effect = [b'', data, b'Pulse self-test OK\n', b'', b'']
+                with patch.dict(api['main'].__globals__, ssh_command=lambda ip: ['ssh']):
+                    api['main']()
+                self.assertIn('--demo', remote.call_args_list[3].args[0][-1])
+
     def test_demo_requires_readback_and_self_test(self):
         for replies, error in [([b'', b'bad', b''], True),
                                ([b'', b'elf', b'bad', b''], True),

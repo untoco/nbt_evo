@@ -80,10 +80,18 @@ def main():
         sub.add_argument('version')
         if name in ('test', 'demo'):
             sub.add_argument('ip', type=ipaddress.IPv4Address)
+    local = commands.add_parser('demo-local', help='Run a trusted local Pulse ELF without staging a release')
+    local.add_argument('source', type=Path)
+    local.add_argument('ip', type=ipaddress.IPv4Address)
     args = parser.parse_args()
-    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', args.version):
+    if args.action != 'demo-local' and not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', args.version):
         parser.error('Expected VERSION as X.Y.Z')
     try:
+        if args.action == 'demo-local':
+            data = args.source.read_bytes()
+            print(checksum(data).strip(), flush=True)
+            deploy(str(args.ip), data, 'demo')
+            return
         data = release(ROOT / args.version, getattr(args, 'source', None))
         print(checksum(data).strip(), flush=True)
         if args.action in ('test', 'demo'):
