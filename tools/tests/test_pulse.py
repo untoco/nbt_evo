@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from test_pulse_layer import FAKE
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(TOOLS))
@@ -39,12 +40,17 @@ class Pulse(unittest.TestCase):
             self.assertIn('exec </dev/null >events 2>&1; (', script)
         self.assertNotIn('touch stop',script)
         self.assertNotIn('rmdir ',script)
+        if script.endswith(' --self-test') and getattr(self,'fake_qnx',False):
+            return b'Pulse self-test OK'
         if script == api['TARGET']:
             return self.version
-        if 'LayerManagerControl' in script:
+        if script.endswith('LayerManagerControl get surfaces'):
+            return b'1 Surface(s):\n- Surface 256 (0x100)\n'
+        if script.endswith('LayerManagerControl get screen 0'):
             return b'resolution: x=1280, y=480'
         self.assertIn('/', script)
         cmd = script.replace('/var/opt',str(self.app.parent)).replace('/ramdisk/mm',str(self.ram.parent))
+        cmd = cmd.replace('/opt/sys/bin/LayerManagerControl',str(self.root/'control'))
         cmd = cmd.replace('ls -ld .','echo drwx------ 1 root')
         result = subprocess.check_output(['sh','-ec','umask 077; '+cmd],input=data,stderr=subprocess.PIPE)
         if self.corrupt and script.endswith('cat pulse'):
@@ -59,6 +65,73 @@ class Pulse(unittest.TestCase):
         self.assertIn(b'Pulse self-test OK',blob)
         self.assertNotIn(b'--bench',blob)
         self.assertIn(b'--listen',blob)
+
+    def old_app(self):
+        self.app.mkdir(mode=0o700)
+        old = (TOOLS.parent / 'releases/pulse/0.2.0/pulse').read_bytes()
+        (self.app/'pulse').write_bytes(old)
+        (self.app/'pulse').chmod(0o700)
+        return old
+
+    def test_upgrade(self):
+        old = self.old_app()
+        api['deploy'](self.remote, 'deploy', BINARY, self.logs, show=True)
+        self.assertEqual(next(self.app.parent.glob('.pulse-backup-*/pulse')).read_bytes(),old)
+        self.assertEqual((self.app/'pulse').read_bytes(),BINARY)
+        self.assertIn(b'--show',(self.ram/'events').read_bytes())
+        self.deploy('stop')
+
+    def test_manual_rollback(self):
+        old = self.old_app()
+        (self.app/'pulse').write_bytes(BINARY)
+        self.fake_qnx = True
+        self.deploy('rollback')
+        self.assertEqual((self.app/'pulse').read_bytes(),old)
+        self.assertFalse(self.ram.exists())
+
+    def test_renderer_crash_restores_layer(self):
+        control = self.root/'control'
+        control.write_text(FAKE)
+        control.chmod(0o700)
+        crash = BINARY.split(b'for i in')[0] + b"""
+echo $$ > owner
+echo '256(0x100),' > order
+: > window
+for i in 1 2 3 4 5; do
+    if grep -q 1300 order; then kill -9 $$; fi
+    sleep 1
+done
+exit 9
+"""
+        api['deploy'](self.remote,'deploy',crash,self.logs,show=True)
+        for _ in range(10):
+            if (self.ram/'done').exists():
+                break
+            import time
+            time.sleep(0.5)
+        self.assertIn('layer restored',(self.ram/'events').read_text())
+        self.assertEqual((self.ram/'order').read_text().strip(),'256(0x100),')
+        self.assertNotEqual((self.ram/'done').read_text().strip(),'0')
+
+    def test_rollback_on_final_readback_error(self):
+        old = self.old_app()
+        def bad_read(script,data=b''):
+            result = self.remote(script,data)
+            if result == BINARY and 'cd /var/opt/pulse-drive;' in script:
+                return b'bad'
+            return result
+        with self.assertRaises(ValueError):
+            api['deploy'](bad_read,'deploy',BINARY,self.logs)
+        self.assertEqual((self.app/'pulse').read_bytes(),old)
+
+    def test_busy_surface(self):
+        def busy(script,data=b''):
+            if script.endswith('get surfaces'):
+                return b'2 Surface(s):\n- Surface 256 (0x100)\n- Surface 1300 (0x514)\n'
+            return self.remote(script,data)
+        with self.assertRaisesRegex(ValueError,'1300'):
+            api['deploy'](busy,'deploy',BINARY,self.logs)
+        self.assertFalse(self.ram.exists())
 
     def test_lifecycle(self):
         self.deploy('check')

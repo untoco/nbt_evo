@@ -13,8 +13,10 @@ import tempfile
 from nbt_keychain import ssh_command
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / 'releases/pulse/0.2.0'
-SHA = 'a33dad7ba13d89a1b1d544b33d33a470429a9b3a68d1af350054b6bdf08d8332'
+PACKAGE = ROOT / 'releases/pulse/0.3.0'
+SHA = 'eb0df1132cc29f5ae370b8d09834d7b1c01b2a736dee3e12b71a71b1c2468400'
+GUARD = ROOT / 'tools/pulse-layer.sh'
+OLD_SHA = 'a33dad7ba13d89a1b1d544b33d33a470429a9b3a68d1af350054b6bdf08d8332'
 BASE = '/var/opt'
 APP = BASE + '/pulse-drive'
 RAM = '/ramdisk/mm/pulse-drive'
@@ -50,26 +52,44 @@ def exists(remote, path):
                   f'else test ! -e {path}; echo no; fi').strip() == b'yes'
 
 
-def verify(remote, path, data):
+def read_app(remote, path):
     cd = f'test ! -L {path}; cd {path}; ' + PRIVATE
     if set(remote(cd + 'ls -a1').splitlines()) != {b'.', b'..', b'pulse'}:
         raise ValueError('Неожиданный состав ' + path)
-    if remote(cd + 'test ! -L pulse; test -f pulse; test -x pulse; cat pulse') != data:
+    return remote(cd + 'test ! -L pulse; test -f pulse; test -x pulse; cat pulse')
+
+
+def verify(remote, path, data):
+    if read_app(remote, path) != data:
         raise ValueError('Файл Pulse отличается в ' + path)
 
 
-def install(remote, data):
+def install(remote, data, previous=None):
     stage = BASE + '/.pulse-new-' + secrets.token_hex(8)
     print('Подготовка', stage, flush=True)
     remote(f'mkdir {stage}; cd {stage}; ' + PRIVATE + 'set -C; cat > pulse; chmod 700 pulse', data)
     verify(remote, stage, data)
     if remote(ENV + stage + '/pulse --self-test').strip() != b'Pulse self-test OK':
         raise ValueError('Ошибка самопроверки на ГУ')
-    remote(f'test ! -L {APP}; test ! -e {APP}; mv {stage} {APP}')
+    backup = BASE + '/.pulse-backup-' + secrets.token_hex(8)
+    if previous is not None:
+        verify(remote, APP, previous)
+        print('Резервная копия', backup, flush=True)
+        remote(f'test ! -L {APP}; test ! -e {backup}; test ! -L {backup}; mv {APP} {backup}')
+    moved = False
     try:
+        if previous is not None:
+            verify(remote, backup, previous)
+        remote(f'test ! -L {APP}; test ! -e {APP}; mv {stage} {APP}')
+        moved = True
         verify(remote, APP, data)
     except (ValueError, OSError, subprocess.SubprocessError):
-        remote(f'test ! -L {APP}; test ! -L {stage}; test ! -e {stage}; mv {APP} {stage}')
+        if moved:
+            remote(f'test ! -L {APP}; test ! -L {stage}; test ! -e {stage}; mv {APP} {stage}')
+        if previous is not None and not exists(remote, APP):
+            verify(remote, backup, previous)
+            remote(f'test ! -L {APP}; test ! -e {APP}; mv {backup} {APP}')
+            verify(remote, APP, previous)
         raise
     print('Pulse установлен и проверен', APP)
 
@@ -84,7 +104,7 @@ def collect(remote, logs):
     return raw
 
 
-def deploy(remote, action, data, logs, dsc=None):
+def deploy(remote, action, data, logs, dsc=None, show=False):
     if remote(TARGET).strip() != b'NBTevo_X20511I':
         raise ValueError('Нужна NBTevo_X20511I')
     session = exists(remote, RAM)
@@ -98,8 +118,16 @@ def deploy(remote, action, data, logs, dsc=None):
         collect(remote, logs)
         return
     installed = exists(remote, APP)
+    previous = None
     if installed:
-        verify(remote, APP, data)
+        current = read_app(remote, APP)
+        if current != data:
+            if sha256(current).hexdigest() != OLD_SHA:
+                raise ValueError('Неизвестный файл Pulse. Замена запрещена.')
+            previous = current
+            print('Обнаружен Pulse 0.2.0')
+            if action not in ('deploy', 'check', 'remove', 'rollback'):
+                raise ValueError('Обновите Pulse командой deploy')
     if action == 'check':
         print('Установка проверена' if installed else 'Pulse не установлен')
         if session:
@@ -110,34 +138,55 @@ def deploy(remote, action, data, logs, dsc=None):
             raise ValueError('Сеанс не завершён. Используйте log или stop.')
         collect(remote, logs)
         names = set(remote(SESSION + 'ls -a1').splitlines())
-        if names - {b'stop'} != {b'.', b'..', b'events', b'done'}:
+        if names - {b'stop', b'ended', b'window', b'layer.sh'} != {b'.', b'..', b'events', b'done'}:
             raise ValueError('Неожиданные файлы в каталоге сеанса')
         remote(SESSION + f'cd /; rm -R {RAM}')
+    if action == 'rollback':
+        if not installed:
+            raise ValueError('Нет установленного Pulse')
+        if previous is None:
+            old = (ROOT / 'releases/pulse/0.2.0/pulse').read_bytes()
+            if sha256(old).hexdigest() != OLD_SHA:
+                raise ValueError('Неверная контрольная сумма 0.2.0')
+            install(remote, old, data)
+        print('Установлен Pulse 0.2.0 без запуска')
+        return
     if action == 'remove':
         if installed:
             backup = BASE + '/.pulse-backup-' + secrets.token_hex(8)
             print('Резервная копия', backup, flush=True)
             remote(f'test ! -L {APP}; test ! -L {backup}; test ! -e {backup}; mv {APP} {backup}')
-            verify(remote, backup, data)
+            verify(remote, backup, previous or data)
             if exists(remote, APP):
                 raise ValueError('Не удалось убрать Pulse')
         print('Pulse отсутствует')
         return
-    if not installed:
-        if action != 'deploy':
-            raise ValueError('Сначала выполните deploy')
-        install(remote, data)
     screen = remote(ENV + '/opt/sys/bin/LayerManagerControl get screen 0')
     if not re.search(rb'resolution:\s*x=1280,\s*y=480\b', screen):
         raise ValueError('Не подтверждено разрешение 1280x480')
-    option = '--show' if action == 'show' else '--listen'
+    surfaces = remote(ENV + '/opt/sys/bin/LayerManagerControl get surfaces')
+    ids = re.findall(rb'(?m)^\s*- Surface ([0-9]+)\s+\(', surfaces)
+    count = re.search(rb'(\d+) Surface\(s\):', surfaces)
+    if not count or len(ids) != int(count[1]) or b'256' not in ids or b'1300' in ids:
+        raise ValueError('Не подтверждён свободный ID 1300 и наличие iDrive 256')
+    option = '--show' if action == 'show' or show else '--listen'
     if dsc:
         if not re.fullmatch(r'(?:[a-fA-F0-9]{2}){1,16}', dsc):
             raise ValueError('Нужны байты C76 в HEX')
         option = '--dsc=' + dsc.lower()
-    remote(f'mkdir {RAM}; ' + SESSION + ENV +
-           f'trap "" HUP; exec </dev/null >events 2>&1; (set +e; ulimit -c 0; {APP}/pulse {option}; '
-           'rc=$?; echo "exit=$rc"; echo "$rc" > done) &')
+    guard = GUARD.read_bytes()
+    if not installed or previous is not None:
+        if action != 'deploy':
+            raise ValueError('Сначала выполните deploy')
+        install(remote, data, previous)
+    if remote(f'mkdir {RAM}; ' + SESSION + 'set -C; cat > layer.sh; cat layer.sh', guard) != guard:
+        raise ValueError('Повреждён скрипт управления экраном')
+    remote(SESSION + ENV +
+           'trap "" HUP; exec </dev/null >events 2>&1; (set +e; ulimit -c 0; '
+           'ctl=/opt/sys/bin/LayerManagerControl; . ./layer.sh || exit 1; '
+           f'{APP}/pulse {option} & app=$!; pulse_guard "$app" & watcher=$!; '
+           'wait "$app"; rc=$?; : > ended; wait "$watcher"; '
+           'echo "exit=$rc"; echo "$rc" > done) &')
     remote(SESSION + 'i=0; while test ! -f done && ! grep -q "^Listening " events && '
            'test "$i" -lt 10; do sleep 1; i=$((i+1)); done')
     raw = collect(remote, logs)
@@ -148,17 +197,20 @@ def deploy(remote, action, data, logs, dsc=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['deploy','check','start','show','stop','log','remove'])
+    parser.add_argument('action', choices=['deploy','check','start','show','stop','log','remove','rollback'])
     parser.add_argument('ip', type=ipaddress.IPv4Address)
+    parser.add_argument('--show', action='store_true', help='открыть панель сразу при deploy')
     parser.add_argument('--dsc', help='точное значение C76 в HEX для показа панели')
     args = parser.parse_args()
+    if args.show and (args.action != 'deploy' or args.dsc is not None):
+        parser.error('--show применяется только с deploy без --dsc')
     if args.dsc is not None and (args.action not in ('start','deploy') or
             not re.fullmatch(r'(?:[a-fA-F0-9]{2}){1,16}', args.dsc)):
         parser.error('--dsc требует deploy или start и от 1 до 16 байт HEX')
     try:
         files = package()
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
-            deploy(connection(str(args.ip), tmp), args.action, files, ROOT/'research/logs/pulse', args.dsc)
+            deploy(connection(str(args.ip), tmp), args.action, files, ROOT/'research/logs/pulse', args.dsc, args.show)
     except subprocess.CalledProcessError as error:
         parser.exit(1, f'Ошибка SSH или QNX, код {error.returncode}. Проверьте check и log.\n')
     except subprocess.TimeoutExpired:
