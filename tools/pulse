@@ -18,7 +18,7 @@ SHA = 'a33dad7ba13d89a1b1d544b33d33a470429a9b3a68d1af350054b6bdf08d8332'
 BASE = '/var/opt'
 APP = BASE + '/pulse-drive'
 RAM = '/ramdisk/mm/pulse-drive'
-ENV = 'export LD_LIBRARY_PATH=/opt/sys/lib:/opt/car/lib:/usr/lib:/lib:/boot/lib:/lib/graphics/omap5430; '
+ENV = 'export GRAPHICS_ROOT=/lib/graphics/omap5430; export LD_LIBRARY_PATH=/opt/sys/lib:/opt/car/lib:/usr/lib:/lib:/boot/lib:/lib/graphics/omap5430; '
 TARGET = ('test "$(uname -s)" = QNX; test "$(uname -r)" = 6.5.0; '
           'test "$(uname -m)" = TI-OMAP5432-uEVM; test "$(hostname)" = hu-omap; '
           'test -d /ramdisk/mm; test -d /var/opt; cat /opt/sys/etc/nbt_version.txt')
@@ -93,7 +93,7 @@ def deploy(remote, action, data, logs, dsc=None):
             print('Нет сеанса Pulse')
             return
         if action == 'stop':
-            remote(SESSION + 'test ! -L stop; touch stop; '
+            remote(SESSION + 'test ! -L stop; : > stop; '
                    'i=0; while test ! -f done && test "$i" -lt 15; do sleep 1; i=$((i+1)); done; test -f done')
         collect(remote, logs)
         return
@@ -109,7 +109,10 @@ def deploy(remote, action, data, logs, dsc=None):
         if remote(SESSION + 'if test -f done; then echo yes; fi').strip() != b'yes':
             raise ValueError('Сеанс не завершён. Используйте log или stop.')
         collect(remote, logs)
-        remote(SESSION + f'rm -f stop events done; cd /; rmdir {RAM}')
+        names = set(remote(SESSION + 'ls -a1').splitlines())
+        if names - {b'stop'} != {b'.', b'..', b'events', b'done'}:
+            raise ValueError('Неожиданные файлы в каталоге сеанса')
+        remote(SESSION + f'cd /; rm -R {RAM}')
     if action == 'remove':
         if installed:
             backup = BASE + '/.pulse-backup-' + secrets.token_hex(8)
@@ -133,14 +136,14 @@ def deploy(remote, action, data, logs, dsc=None):
             raise ValueError('Нужны байты C76 в HEX')
         option = '--dsc=' + dsc.lower()
     remote(f'mkdir {RAM}; ' + SESSION + ENV +
-           f'trap "" HUP; (set +e; ulimit -c 0; {APP}/pulse {option}; '
-           'rc=$?; echo "exit=$rc"; echo "$rc" > done) </dev/null >events 2>&1 &')
+           f'trap "" HUP; exec </dev/null >events 2>&1; (set +e; ulimit -c 0; {APP}/pulse {option}; '
+           'rc=$?; echo "exit=$rc"; echo "$rc" > done) &')
     remote(SESSION + 'i=0; while test ! -f done && ! grep -q "^Listening " events && '
            'test "$i" -lt 10; do sleep 1; i=$((i+1)); done')
     raw = collect(remote, logs)
     if b'Listening ' not in raw or b'exit=' in raw:
         raise ValueError('Запуск не подтверждён. Проверьте log.')
-    print('Pulse слушает кнопки. Два BACK открывают панель, один BACK закрывает.')
+    print('Процесс Pulse запущен. Приём кнопок и видимость окна проверяются отдельно.')
 
 
 def main():
@@ -158,7 +161,9 @@ def main():
             deploy(connection(str(args.ip), tmp), args.action, files, ROOT/'research/logs/pulse', args.dsc)
     except subprocess.CalledProcessError as error:
         parser.exit(1, f'Ошибка SSH или QNX, код {error.returncode}. Проверьте check и log.\n')
-    except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired:
+        parser.exit(1, 'Таймаут SSH. Проверьте check и log перед повторным запуском.\n')
+    except (ValueError, OSError) as error:
         parser.exit(1, str(error) + '\n')
 
 

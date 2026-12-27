@@ -11,6 +11,7 @@ sys.path.insert(0,str(TOOLS))
 api = runpy.run_path(str(TOOLS/'pulse'))
 BINARY = b"""#!/bin/sh
 if test "$1" = --self-test; then echo 'Pulse self-test OK'; exit 0; fi
+test "$GRAPHICS_ROOT" = /lib/graphics/omap5430 || exit 7
 echo "Listening $1"
 for i in 1 2 3 4 5 6 7 8 9 10; do
   if test -f stop; then break; fi
@@ -34,6 +35,10 @@ class Pulse(unittest.TestCase):
         self.corrupt = False
 
     def remote(self, script, data=b''):
+        if 'trap "" HUP' in script:
+            self.assertIn('exec </dev/null >events 2>&1; (', script)
+        self.assertNotIn('touch stop',script)
+        self.assertNotIn('rmdir ',script)
         if script == api['TARGET']:
             return self.version
         if 'LayerManagerControl' in script:
@@ -87,6 +92,14 @@ class Pulse(unittest.TestCase):
             self.deploy('deploy')
         self.assertFalse(self.app.exists())
         self.assertFalse(self.ram.exists())
+
+    def test_foreign_session_file(self):
+        self.ram.mkdir(mode=0o700)
+        for name in ('done','events','other'):
+            (self.ram/name).touch()
+        with self.assertRaises(ValueError):
+            self.deploy('deploy')
+        self.assertTrue((self.ram/'other').exists())
 
     def test_existing_session(self):
         self.ram.mkdir(mode=0o700)
