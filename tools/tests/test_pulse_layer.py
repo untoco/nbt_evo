@@ -26,10 +26,10 @@ esac
 
 
 class Layer(unittest.TestCase):
-    def simulate(self, owner='123', order='256(0x100),', signal=': > ended', fail=False):
+    def simulate(self, owner='123', order='256(0x100),', signal=': > ended', fail=False, native='2114280'):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root/'control').write_text(FAKE)
+            (root/'control').write_text(FAKE.replace('2114280',native))
             (root/'control').chmod(0o700)
             (root/'owner').write_text(owner)
             (root/'order').write_text(order)
@@ -51,6 +51,10 @@ class Layer(unittest.TestCase):
             self.assertIn('layer Pulse + iDrive',out)
             self.assertIn('layer restored',out)
             self.assertEqual(self.order,'256(0x100),')
+
+    def test_missing_native_window(self):
+        self.simulate(native='4294967295')
+        self.assertNotIn('set ',self.calls)
 
     def test_partial_apply(self):
         self.assertIn('layer restored',self.simulate(fail=True))

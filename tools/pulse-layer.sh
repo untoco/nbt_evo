@@ -21,6 +21,7 @@ pulse_order() {
 pulse_owned() {
     info=$("$ctl" get surface 1300) || return 1
     echo "$info" | grep -qE "created by pid:[[:space:]]*$child[[:space:]]*$" &&
+    ! echo "$info" | grep -qE 'native surface:[[:space:]]*4294967295[[:space:]]*$' &&
     echo "$info" | grep -qE 'native surface:[[:space:]]*[1-9][0-9]*[[:space:]]*$'
 }
 

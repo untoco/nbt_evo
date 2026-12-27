@@ -105,6 +105,41 @@ def collect(remote, logs):
     return raw
 
 
+def check_surfaces(remote, installed):
+    surfaces = remote(ENV + '/opt/sys/bin/LayerManagerControl get surfaces')
+    ids = re.findall(rb'(?m)^\s*- Surface ([0-9]+)\s+\(', surfaces)
+    count = re.search(rb'(\d+) Surface\(s\):', surfaces)
+    if not count or len(set(ids)) != len(ids) or len(ids) != int(count[1]):
+        raise ValueError('Неполный список поверхностей LayerManager')
+    if b'256' not in ids:
+        raise ValueError('Нет поверхности iDrive 256')
+    if b'1300' not in ids:
+        return
+    if not installed:
+        raise ValueError('ID 1300 занят до установки Pulse')
+    info = remote(ENV + '/opt/sys/bin/LayerManagerControl get surface 1300')
+    fields = {}
+    for line in info.splitlines():
+        if line.startswith(b'- ') and b':' in line:
+            key, value = line[2:].split(b':', 1)
+            if key in fields:
+                raise ValueError('Неоднозначные данные поверхности 1300')
+            fields[key] = value.strip()
+    pid = fields.get(b'created by pid', b'')
+    if (not info.strip().startswith(b'surface 1300 (0x514)') or
+            not re.fullmatch(rb'[1-9][0-9]{0,9}', pid) or
+            fields.get(b'original size') != b'x=1280, y=480' or
+            fields.get(b'native surface') != b'4294967295' or
+            fields.get(b'on layer') != b''):
+        raise ValueError('Поверхность 1300 занята или её состояние неизвестно')
+    owner = pid.decode()
+    if remote(f'test -d /proc/$$ && test -d /dev/screen && '
+              f'test ! -e /proc/{owner} && test ! -e /dev/screen/{owner} && '
+              'echo detached || echo busy').strip() != b'detached':
+        raise ValueError('Не подтверждено завершение владельца 1300')
+    print('Осталась запись 1300 без окна и слоя. Проверим владельца нового окна.')
+
+
 def deploy(remote, action, data, logs, dsc=None, show=False, read=False):
     if remote(TARGET).strip() != b'NBTevo_X20511I':
         raise ValueError('Нужна NBTevo_X20511I')
@@ -168,11 +203,7 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False):
     screen = remote(ENV + '/opt/sys/bin/LayerManagerControl get screen 0')
     if not re.search(rb'resolution:\s*x=1280,\s*y=480\b', screen):
         raise ValueError('Не подтверждено разрешение 1280x480')
-    surfaces = remote(ENV + '/opt/sys/bin/LayerManagerControl get surfaces')
-    ids = re.findall(rb'(?m)^\s*- Surface ([0-9]+)\s+\(', surfaces)
-    count = re.search(rb'(\d+) Surface\(s\):', surfaces)
-    if not count or len(ids) != int(count[1]) or b'256' not in ids or b'1300' in ids:
-        raise ValueError('Не подтверждён свободный ID 1300 и наличие iDrive 256')
+    check_surfaces(remote, installed)
     option = '--show' if action == 'show' or show else '--listen'
     if read:
         option = '--read'

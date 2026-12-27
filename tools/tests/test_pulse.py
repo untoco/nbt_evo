@@ -130,6 +130,28 @@ exit 9
             api['deploy'](bad_read,'deploy',BINARY,self.logs)
         self.assertEqual((self.app/'pulse').read_bytes(),old)
 
+    def test_detached_surface(self):
+        stale = (b'surface 1300 (0x514)\r\n- created by pid: 123\r\n'
+                 b'- original size: x=1280, y=480\r\n'
+                 b'- native surface: 4294967295\r\n- on layer:    \r\n')
+
+        def probe(script):
+            if script.endswith('get surfaces'):
+                return b'2 Surface(s):\n- Surface 256 (0x100)\n- Surface 1300 (0x514)\n'
+            if script.endswith('get surface 1300'):
+                return info
+            self.assertIn('test ! -e /proc/123 && test ! -e /dev/screen/123', script)
+            return state
+
+        info, state = stale, b'detached\r\n'
+        api['check_surfaces'](probe, True)
+        for info, state in [(stale, b'busy'), (stale, b''),
+                            (stale.replace(b'4294967295', b'55'), b'detached'),
+                            (stale.replace(b'on layer:', b'on layer: 1'), b'detached'),
+                            (stale.replace(b'123', b'1;cmd'), b'detached')]:
+            with self.assertRaisesRegex(ValueError, '1300'):
+                api['check_surfaces'](probe, True)
+
     def test_busy_surface(self):
         def busy(script,data=b''):
             if script.endswith('get surfaces'):
