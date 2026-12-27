@@ -13,9 +13,10 @@ import tempfile
 from nbt_keychain import ssh_command
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / 'releases/pulse/0.3.1'
-SHA = '1a5b6cb6ea1d264ee42e1580fd77f4ff7eeec9379ad717915f1558a6f206c827'
-OLD_SHA = 'eb0df1132cc29f5ae370b8d09834d7b1c01b2a736dee3e12b71a71b1c2468400'
+PACKAGE = ROOT / 'releases/pulse/0.3.2'
+SHA = 'b703a0959c12249bdb7c85d223bc7b87599c1cd0e96bb190557b328d2df640fa'
+OLD_SHA = '1a5b6cb6ea1d264ee42e1580fd77f4ff7eeec9379ad717915f1558a6f206c827'
+EARLIER_SHA = 'eb0df1132cc29f5ae370b8d09834d7b1c01b2a736dee3e12b71a71b1c2468400'
 GUARD = ROOT / 'tools/pulse-layer.sh'
 LEGACY_SHA = 'a33dad7ba13d89a1b1d544b33d33a470429a9b3a68d1af350054b6bdf08d8332'
 BASE = '/var/opt'
@@ -141,7 +142,7 @@ def check_surfaces(remote, installed):
     return owner
 
 
-def deploy(remote, action, data, logs, dsc=None, show=False, read=False):
+def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=False):
     if remote(TARGET).strip() != b'NBTevo_X20511I':
         raise ValueError('Нужна NBTevo_X20511I')
     session = exists(remote, RAM)
@@ -159,7 +160,7 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False):
     if installed:
         current = read_app(remote, APP)
         if current != data:
-            version = {OLD_SHA: '0.3.0', LEGACY_SHA: '0.2.0'}.get(sha256(current).hexdigest())
+            version = {EARLIER_SHA: '0.3.0', OLD_SHA: '0.3.1', LEGACY_SHA: '0.2.0'}.get(sha256(current).hexdigest())
             if not version:
                 raise ValueError('Неизвестный файл Pulse. Замена запрещена.')
             previous = current
@@ -182,14 +183,14 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False):
     if action == 'rollback':
         if not installed:
             raise ValueError('Нет установленного Pulse')
-        if previous is not None and version != '0.3.0':
+        if previous is not None and version != '0.3.1':
             raise ValueError('Установлена более ранняя версия')
         if previous is None:
-            old = (ROOT / 'releases/pulse/0.3.0/pulse').read_bytes()
+            old = (ROOT / 'releases/pulse/0.3.1/pulse').read_bytes()
             if sha256(old).hexdigest() != OLD_SHA:
-                raise ValueError('Неверная контрольная сумма 0.3.0')
+                raise ValueError('Неверная контрольная сумма 0.3.1')
             install(remote, old, data)
-        print('Установлен Pulse 0.3.0 без запуска')
+        print('Установлен Pulse 0.3.1 без запуска')
         return
     if action == 'remove':
         if installed:
@@ -208,6 +209,8 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False):
     option = '--show' if action == 'show' or show else '--listen'
     if read:
         option = '--read'
+    if keys:
+        option = '--keys'
     if dsc:
         if not re.fullmatch(r'(?:[a-fA-F0-9]{2}){1,16}', dsc):
             raise ValueError('Нужны байты C76 в HEX')
@@ -239,8 +242,11 @@ def main():
     parser.add_argument('ip', type=ipaddress.IPv4Address)
     parser.add_argument('--show', action='store_true', help='открыть панель сразу при deploy')
     parser.add_argument('--read', action='store_true', help='открыть панель и запросить статусы Vehicle')
+    parser.add_argument('--keys', action='store_true', help='прочитать Vehicle и статусы клавиш E5')
     parser.add_argument('--dsc', help='точное значение C76 в HEX для показа панели')
     args = parser.parse_args()
+    if args.keys and (args.action not in ('deploy', 'show') or args.dsc or args.read or args.show):
+        parser.error('--keys применяется отдельно с deploy или show')
     if args.read and (args.action not in ('deploy', 'show') or args.dsc is not None):
         parser.error('--read применяется только с deploy или show без --dsc')
     if args.show and (args.action != 'deploy' or args.dsc is not None):
@@ -251,7 +257,7 @@ def main():
     try:
         files = package()
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
-            deploy(connection(str(args.ip), tmp), args.action, files, ROOT/'research/logs/pulse', args.dsc, args.show, args.read)
+            deploy(connection(str(args.ip), tmp), args.action, files, ROOT/'research/logs/pulse', args.dsc, args.show, args.read, args.keys)
     except subprocess.CalledProcessError as error:
         parser.exit(1, f'Ошибка SSH или QNX, код {error.returncode}. Проверьте check и log.\n')
     except subprocess.TimeoutExpired:

@@ -68,7 +68,7 @@ class Pulse(unittest.TestCase):
 
     def old_app(self):
         self.app.mkdir(mode=0o700)
-        old = (TOOLS.parent / 'releases/pulse/0.3.0/pulse').read_bytes()
+        old = (TOOLS.parent / 'releases/pulse/0.3.1/pulse').read_bytes()
         (self.app/'pulse').write_bytes(old)
         (self.app/'pulse').chmod(0o700)
         return old
@@ -85,6 +85,12 @@ class Pulse(unittest.TestCase):
         self.old_app()
         api['deploy'](self.remote,'deploy',BINARY,self.logs,read=True)
         self.assertIn(b'Listening --read',(self.ram/'events').read_bytes())
+        self.deploy('stop')
+
+    def test_keys_opt_in(self):
+        self.old_app()
+        api['deploy'](self.remote,'deploy',BINARY,self.logs,keys=True)
+        self.assertIn(b'Listening --keys',(self.ram/'events').read_bytes())
         self.deploy('stop')
 
     def test_manual_rollback(self):
