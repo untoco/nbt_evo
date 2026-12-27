@@ -136,3 +136,25 @@ class Plugin(unittest.TestCase):
                 else:
                     api['main']()
                 self.assertEqual(restart.call_count, int(expected))
+
+    def test_read_only_runtime_status(self):
+        from unittest.mock import Mock, patch
+        from io import StringIO
+        for modules, expected in [(b'libhmiremoting.so!', 'нет libPulse.so'),
+                                  (b'libPulse.so', 'загрузил libPulse.so'),
+                                  (b'', 'Не удалось определить')]:
+            remote = Mock(side_effect=[modules,
+                b'syset:> NAME: HMI\r\n FUNC: REMOTE_HMI\nVALUE: NICHT_AKTIV\n'
+                b'syset:> NAME: HMI\n FUNC: A4A\nVALUE: AKTIV\n'
+                b'NAME: OTHER\n FUNC: A4A_REMOTE_APPS\nVALUE: AKTIV\n'])
+            with patch('sys.stdout', new_callable=StringIO) as output:
+                api['runtime_status'](remote)
+            report = output.getvalue()
+            self.assertIn(expected, report)
+            self.assertIn('REMOTE_HMI = NICHT_AKTIV', report)
+            self.assertIn('A4A = AKTIV', report)
+            self.assertIn('A4A_REMOTE_APPS = неизвестно', report)
+            command = remote.call_args.args[0]
+            self.assertEqual(command.count('getc '), 3)
+            for forbidden in ('setc ', 'store', 'appreset'):
+                self.assertNotIn(forbidden, command)

@@ -96,6 +96,40 @@ def verify(remote, path, files):
             raise ValueError(f'Содержимое {path}/{name} отличается')
 
 
+def runtime_status(remote):
+    # Presence in the process is distinct from installation and menu registration.
+    modules = remote("pidin -p HmiMain3D mem | grep -E 'libhmiremoting[.]so|libPulse[.]so' || :")
+    if b'libPulse.so' in modules:
+        print('HmiMain3D загрузил libPulse.so. Видимость меню проверьте на экране.')
+    elif b'libhmiremoting.so' in modules:
+        print('В карте памяти HmiMain3D есть libhmiremoting.so, но нет libPulse.so.')
+    else:
+        print('Не удалось определить состояние модулей HmiMain3D.')
+
+    keys = ('REMOTE_HMI', 'A4A', 'A4A_REMOTE_APPS')
+    commands = ''.join(f"echo 'getc {key}'; " for key in keys)
+    raw = remote(f"({commands}echo exit) | "
+                 "LD_LIBRARY_PATH=/opt/sys/lib:/opt/car/lib:/usr/lib:/lib:/boot/lib "
+                 "/opt/sys/bin/sysetshellevo")
+    values = {}
+    group = key = None
+    for line in raw.decode(errors='replace').splitlines():
+        field, _, value = line.replace('syset:>', '').strip().partition(':')
+        value = value.strip()
+        if field == 'NAME':
+            group, key = value, None
+        elif field == 'FUNC':
+            key = value
+        elif field == 'VALUE' and group == 'HMI' and key in keys:
+            if value in ('AKTIV', 'NICHT_AKTIV'):
+                values[key] = value
+            key = None
+    for name in keys:
+        print(f"HMI / {name} = {values.get(name, 'неизвестно')}")
+    if 'NICHT_AKTIV' in values.values():
+        print('Поддержка приложений может быть ограничена кодировками. Pulse их не меняет.')
+
+
 def deploy(remote, action, files):
     preflight(remote)
     if action != 'remove':
@@ -183,6 +217,8 @@ def main():
             if args.restart:
                 remote('test -x /opt/core/bin/OnOffDSICommander')
             changed = deploy(remote, args.action, files)
+            if args.action == 'check':
+                runtime_status(remote)
             if args.restart and (changed or args.action == 'install'):
                 restart(remote)
     except (OSError, ValueError, ET.ParseError, subprocess.SubprocessError) as error:
