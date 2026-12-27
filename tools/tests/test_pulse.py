@@ -68,7 +68,7 @@ class Pulse(unittest.TestCase):
 
     def old_app(self):
         self.app.mkdir(mode=0o700)
-        old = (TOOLS.parent / 'releases/pulse/0.3.3/pulse').read_bytes()
+        old = (TOOLS.parent / 'releases/pulse/0.4.0/pulse').read_bytes()
         (self.app/'pulse').write_bytes(old)
         (self.app/'pulse').chmod(0o700)
         return old
@@ -113,6 +113,18 @@ class Pulse(unittest.TestCase):
         api['deploy'](self.remote,'deploy',BINARY,self.logs,keys=True)
         self.assertIn(b'Listening --keys',(self.ram/'events').read_bytes())
         self.deploy('stop')
+
+    def test_survey(self):
+        with self.assertRaises(ValueError):
+            self.deploy('grid')
+        with self.assertRaises(ValueError):
+            api['deploy'](self.remote,'deploy',BINARY,self.logs,sizes=True,show=True)
+        api['deploy'](self.remote,'deploy',BINARY,self.logs,sizes=True)
+        self.assertIn('Listening --sizes',(self.ram/'events').read_text())
+        self.assertFalse((self.ram/'layer.sh').exists())
+        self.deploy('sizes')
+        api['deploy'](self.remote,'grid',BINARY,self.logs,parked=True)
+        self.assertIn('Listening --grid',(self.ram/'events').read_text())
 
     def test_manual_rollback(self):
         old = self.old_app()

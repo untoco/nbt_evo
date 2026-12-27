@@ -13,9 +13,10 @@ import tempfile
 from nbt_keychain import ssh_command
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / 'releases/pulse/0.4.0'
-SHA = '7bf5077a1191ca01b75815935742589caf20ddb7a3afcac3fa5806a6c538c0d6'
-OLD_SHA = 'da9216b8932ae782a62610817fb847665d65fec6e925dd6d2fb3bab6bd6ba1de'
+PACKAGE = ROOT / 'releases/pulse/0.4.1'
+SHA = '05c5567a8808e42f8e7a9b4ad03e57e9fa41a03c6f6f66ce7df5d0c6990e07f0'
+OLD_SHA = '7bf5077a1191ca01b75815935742589caf20ddb7a3afcac3fa5806a6c538c0d6'
+DRIVE_SHA = 'da9216b8932ae782a62610817fb847665d65fec6e925dd6d2fb3bab6bd6ba1de'
 KEYS_SHA = 'b703a0959c12249bdb7c85d223bc7b87599c1cd0e96bb190557b328d2df640fa'
 PREVIOUS_SHA = '1a5b6cb6ea1d264ee42e1580fd77f4ff7eeec9379ad717915f1558a6f206c827'
 EARLIER_SHA = 'eb0df1132cc29f5ae370b8d09834d7b1c01b2a736dee3e12b71a71b1c2468400'
@@ -106,7 +107,10 @@ def collect(remote, logs):
     lines = raw.decode(errors='replace').splitlines()
     summary = [line for line in lines if line.startswith(('cluster registry ', 'rx total=', 'layer ')) or
                ' key c20 ' in line or ' get e501 ' in line]
-    if len(lines) > 25 and summary:
+    if any(line.startswith('cluster sizes=') for line in lines):
+        print('\n'.join(line for line in lines if line.startswith(
+            ('cluster registry ', 'cluster area=', 'cluster sizes=', 'grid ', 'exit='))))
+    elif len(lines) > 25 and summary:
         latest = {}
         for line in lines:
             if line.startswith(('cluster registry ', 'cluster field ', 'cluster preview ')):
@@ -180,8 +184,13 @@ def drive_options(dsc, fes, gear_map):
 
 
 def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=False,
-           fes=None, gear_map=None):
+           fes=None, gear_map=None, sizes=False, parked=False):
     option = drive_options(dsc, fes, gear_map)
+    diagnostic = action in ('sizes','grid') or sizes
+    if (sizes and action!='deploy') or parked!=(action=='grid'):
+        raise ValueError('Для grid подтвердите стоянку и отсутствие маршрута флагом --parked-no-route')
+    if diagnostic and (show or read or keys or option!='--listen'):
+        raise ValueError('Проверку приборки запускайте отдельно')
     if option!='--listen' and (action not in ('deploy','start') or show or read or keys):
         raise ValueError('Настройки движения применяются только при фоновом запуске')
     if remote(TARGET).strip() != b'NBTevo_X20511I':
@@ -201,7 +210,7 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
     if installed:
         current = read_app(remote, APP)
         if current != data:
-            version = {KEYS_SHA: '0.3.2', PREVIOUS_SHA: '0.3.1', EARLIER_SHA: '0.3.0', OLD_SHA: '0.3.3', LEGACY_SHA: '0.2.0'}.get(sha256(current).hexdigest())
+            version = {DRIVE_SHA: '0.3.3', KEYS_SHA: '0.3.2', PREVIOUS_SHA: '0.3.1', EARLIER_SHA: '0.3.0', OLD_SHA: '0.4.0', LEGACY_SHA: '0.2.0'}.get(sha256(current).hexdigest())
             if not version:
                 raise ValueError('Неизвестный файл Pulse. Замена запрещена.')
             previous = current
@@ -224,14 +233,14 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
     if action == 'rollback':
         if not installed:
             raise ValueError('Нет установленного Pulse')
-        if previous is not None and version != '0.3.3':
+        if previous is not None and version != '0.4.0':
             raise ValueError('Установлена более ранняя версия')
         if previous is None:
-            old = (ROOT / 'releases/pulse/0.3.3/pulse').read_bytes()
+            old = (ROOT / 'releases/pulse/0.4.0/pulse').read_bytes()
             if sha256(old).hexdigest() != OLD_SHA:
-                raise ValueError('Неверная контрольная сумма 0.3.3')
+                raise ValueError('Неверная контрольная сумма 0.4.0')
             install(remote, old, data)
-        print('Установлен Pulse 0.3.3 без запуска')
+        print('Установлен Pulse 0.4.0 без запуска')
         return
     if action == 'remove':
         if installed:
@@ -242,6 +251,22 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
             if exists(remote, APP):
                 raise ValueError('Не удалось убрать Pulse')
         print('Pulse отсутствует')
+        return
+    if diagnostic:
+        if not installed or previous is not None:
+            if action!='deploy':
+                raise ValueError('Сначала выполните deploy с --sizes')
+            install(remote, data, previous)
+        mode = '--grid' if action=='grid' else '--sizes'
+        print('Проверка приборки', mode, flush=True)
+        remote(f'mkdir {RAM}; ' + SESSION + ENV +
+               'trap "" HUP; exec </dev/null >events 2>&1; (set +e; ulimit -c 0; '
+               f'{APP}/pulse {mode}; rc=$?; echo "exit=$rc"; echo "$rc" > done)')
+        raw = collect(remote, logs)
+        if not raw.rstrip().endswith(b'\nexit=0'):
+            raise ValueError('Проверка приборки не завершена успешно. Сохраните журнал.')
+        if action=='grid':
+            print('Проверьте, что разметка исчезла и штатная индикация вернулась.')
         return
     screen = remote(ENV + '/opt/sys/bin/LayerManagerControl get screen 0')
     if not re.search(rb'resolution:\s*x=1280,\s*y=480\b', screen):
@@ -276,8 +301,10 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['deploy','check','start','show','stop','log','remove','rollback'])
+    parser.add_argument('action', choices=['deploy','check','start','show','stop','log','remove','rollback','sizes','grid'])
     parser.add_argument('ip', type=ipaddress.IPv4Address)
+    parser.add_argument('--sizes', action='store_true', help='при deploy только запросить размеры областей приборки')
+    parser.add_argument('--parked-no-route', action='store_true', help='для grid: машина стоит и штатный маршрут выключен')
     parser.add_argument('--show', action='store_true', help='открыть панель сразу при deploy')
     parser.add_argument('--read', action='store_true', help='открыть панель и запросить статусы Vehicle')
     parser.add_argument('--keys', action='store_true', help='прочитать Vehicle и статусы клавиш E5')
@@ -298,7 +325,7 @@ def main():
         files = package()
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             deploy(connection(str(args.ip), tmp), args.action, files, ROOT/'research/logs/pulse', args.dsc, args.show, args.read, args.keys,
-                   args.fes, args.gear_map)
+                   args.fes, args.gear_map, args.sizes, args.parked)
     except subprocess.CalledProcessError as error:
         parser.exit(1, f'Ошибка SSH или QNX, код {error.returncode}. Проверьте check и log.\n')
     except subprocess.TimeoutExpired:
