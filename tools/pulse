@@ -1,231 +1,165 @@
 #!/usr/bin/env python3
-"""Pulse 0.1.0 для NBTevo_X20511I. Перезапуск только с подтверждением."""
+"""Pulse Drive on hu-omap. Install once, start on demand."""
 import argparse
 from hashlib import sha256
 import ipaddress
 from pathlib import Path
+import re
 import secrets
 import shlex
 import subprocess
 import tempfile
-import xml.etree.ElementTree as ET
 
 from nbt_keychain import ssh_command
 
-PACKAGE = Path(__file__).resolve().parents[1] / 'releases/pulse-plugin/0.1.0'
-FILES = ('Pulse.manifest', 'Pulse.xml', 'Pulse_ALL_Images.zip', 'libPulse.so')
-SUMS = '1124ed542aabf7c226de9710719fd8bf2578d3fb0cf686a3c7639c21cf5a9f40'
-LIBS = {
-    'libAppFramework.A.so': '86afbba9f4b91b6b20c0765bcef1d4f1798ee8cf6bcff7f6765d8fa9e9d6ea2f',
-    'libCoreFramework.A.so': '3130e897b9809347783f107010c85eb66a8cb348b33d6525fc11a482932b2f32',
-}
-BASE = '/var/opt/hmi/data/ID5'
-LIVE = 'Plugins/Pulse'
-RO = '/opt/hmi/ID5/data/ro'
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / 'releases/pulse/0.2.0'
+SHA = 'a33dad7ba13d89a1b1d544b33d33a470429a9b3a68d1af350054b6bdf08d8332'
+BASE = '/var/opt'
+APP = BASE + '/pulse-drive'
+RAM = '/ramdisk/mm/pulse-drive'
+ENV = 'export LD_LIBRARY_PATH=/opt/sys/lib:/opt/car/lib:/usr/lib:/lib:/boot/lib:/lib/graphics/omap5430; '
+TARGET = ('test "$(uname -s)" = QNX; test "$(uname -r)" = 6.5.0; '
+          'test "$(uname -m)" = TI-OMAP5432-uEVM; test "$(hostname)" = hu-omap; '
+          'test -d /ramdisk/mm; test -d /var/opt; cat /opt/sys/etc/nbt_version.txt')
+PRIVATE = 'set -- $(ls -ld .); test "$3" = root; test "$1" = drwx------; '
+SESSION = f'test ! -L {RAM}; cd {RAM}; ' + PRIVATE
 
 
-def package(folder=PACKAGE):
-    if (folder.is_symlink() or set(p.name for p in folder.iterdir()) != {*FILES, 'SHA256SUMS'}
-            or any(p.is_symlink() or not p.is_file() for p in folder.iterdir())):
-        raise ValueError('Неверный состав пакета')
-    data = {name: (folder / name).read_bytes() for name in FILES}
-    sums = ''.join(f'{sha256(blob).hexdigest()}  {name}\n' for name, blob in data.items()).encode()
-    if sha256(sums).hexdigest() != SUMS or sums != (folder / 'SHA256SUMS').read_bytes():
-        raise ValueError('SHA-256 пакета Pulse не совпадает')
+def package():
+    data = (PACKAGE / 'pulse').read_bytes()
+    if sha256(data).hexdigest() != SHA or (PACKAGE / 'SHA256SUMS').read_text() != SHA + '  pulse\n':
+        raise ValueError('Неверная контрольная сумма Pulse')
     return data
 
 
 def connection(ip, tmp):
     ssh = ssh_command(ip) + ['-T', '-o', 'HostKeyAlgorithms=+ssh-rsa',
-          '-o', 'StrictHostKeyChecking=yes', '-o', 'ControlMaster=auto',
-          '-o', 'ControlPersist=10', '-o', 'ControlPath=' + tmp + '/socket', 'root@' + ip]
+          '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=6',
+          '-o', 'ControlMaster=auto', '-o', 'ControlPersist=10',
+          '-o', 'ControlPath=' + tmp + '/socket', 'root@' + ip]
 
     def remote(script, data=b''):
-        cmd = 'on -f hu-omap sh -c ' + shlex.quote('set -e; ' + script)
+        cmd = 'on -f hu-omap sh -c ' + shlex.quote('set -e; umask 077; ' + script)
         return subprocess.check_output(ssh + [cmd], input=data, timeout=40)
     return remote
 
 
-def inventory(remote, path):
-    raw = remote(f'test ! -L {path}; if test -d {path}; then ls -a1 {path}; '
-                 f'else test ! -e {path}; echo absent; fi')
-    if raw.strip() == b'absent':
-        return None
-    entries = set(raw.decode().splitlines())
-    if not {'.', '..'} <= entries:
-        raise ValueError(f'Не удалось проверить {path}')
-    return entries - {'.', '..'}
+def exists(remote, path):
+    return remote(f'test ! -L {path}; if test -d {path}; then echo yes; '
+                  f'else test ! -e {path}; echo no; fi').strip() == b'yes'
 
 
-def preflight(remote):
-    remote('test "$(uname -s)" = QNX; test "$(uname -r)" = 6.5.0; '
-           'test "$(uname -m)" = TI-OMAP5432-uEVM; test "$(hostname)" = hu-omap; '
-           f'test -d {BASE}; test ! -L {BASE}; test -L /usr/lib/ldqnx.so.2; '
-           f'cd {BASE}; test -w .; test -x .; set -- $(ls -ld .); test "$3" = root')
-    if remote('cat /opt/sys/etc/nbt_version.txt').strip() != b'NBTevo_X20511I':
-        raise ValueError('Поддерживается только NBTevo_X20511I')
-    for name, digest in LIBS.items():
-        if sha256(remote('cat /opt/hmi/ID5/lib/' + name)).hexdigest() != digest:
-            raise ValueError(f'Другая версия {name}')
-    print('Проверены hu-omap, NBTevo_X20511I и обе библиотеки HMI')
+def verify(remote, path, data):
+    cd = f'test ! -L {path}; cd {path}; ' + PRIVATE
+    if set(remote(cd + 'ls -a1').splitlines()) != {b'.', b'..', b'pulse'}:
+        raise ValueError('Неожиданный состав ' + path)
+    if remote(cd + 'test ! -L pulse; test -f pulse; test -x pulse; cat pulse') != data:
+        raise ValueError('Файл Pulse отличается в ' + path)
 
 
-def check_slots(remote):
-    # Only the two stock apps on the reference HU are supported in this release.
-    coded = RO + '/PluginsCoded'
-    if inventory(remote, coded) != {'ActiveSeating', 'SecurityMenu'}:
-        raise ValueError('Неизвестный состав PluginsCoded')
-    for name, expected in [('ActiveSeating', '17'), ('SecurityMenu', '200')]:
-        root = ET.fromstring(remote(f'cat {coded}/{name}/{name}.manifest'))
-        ids = [e.text.strip() for e in root.findall('.//pluginAppConnector/id')]
-        if ids != [expected]:
-            raise ValueError(f'Неизвестный connector у {name}')
-    for path in (RO + '/Plugins', '/opt/hmi/data/ro/Plugins', BASE + '/Plugins'):
-        entries = inventory(remote, path) or set()
-        if entries - {'Pulse'}:
-            raise ValueError(f'Обнаружены другие плагины в {path}')
-        if path != BASE + '/Plugins' and entries:
-            raise ValueError(f'Второй Pulse в {path}')
-
-
-def verify(remote, path, files):
-    if inventory(remote, path) != set(files):
-        raise ValueError(f'Неожиданный состав {path}')
-    for name, data in files.items():
-        if remote(f'cd {path}; test -f {name}; test ! -L {name}; cat {name}') != data:
-            raise ValueError(f'Содержимое {path}/{name} отличается')
-
-
-def runtime_status(remote):
-    # Presence in the process is distinct from installation and menu registration.
-    modules = remote("pidin -p HmiMain3D mem | grep -E 'libhmiremoting[.]so|libPulse[.]so' || :")
-    if b'libPulse.so' in modules:
-        print('HmiMain3D загрузил libPulse.so. Видимость меню проверьте на экране.')
-    elif b'libhmiremoting.so' in modules:
-        print('В карте памяти HmiMain3D есть libhmiremoting.so, но нет libPulse.so.')
-    else:
-        print('Не удалось определить состояние модулей HmiMain3D.')
-
-    keys = ('REMOTE_HMI', 'A4A', 'A4A_REMOTE_APPS')
-    commands = ''.join(f"echo 'getc {key}'; " for key in keys)
-    raw = remote(f"({commands}echo exit) | "
-                 "LD_LIBRARY_PATH=/opt/sys/lib:/opt/car/lib:/usr/lib:/lib:/boot/lib "
-                 "/opt/sys/bin/sysetshellevo")
-    values = {}
-    group = key = None
-    for line in raw.decode(errors='replace').splitlines():
-        field, _, value = line.replace('syset:>', '').strip().partition(':')
-        value = value.strip()
-        if field == 'NAME':
-            group, key = value, None
-        elif field == 'FUNC':
-            key = value
-        elif field == 'VALUE' and group == 'HMI' and key in keys:
-            if value in ('AKTIV', 'NICHT_AKTIV'):
-                values[key] = value
-            key = None
-    for name in keys:
-        print(f"HMI / {name} = {values.get(name, 'неизвестно')}")
-    if 'NICHT_AKTIV' in values.values():
-        print('Поддержка приложений может быть ограничена кодировками. Pulse их не меняет.')
-
-
-def deploy(remote, action, files):
-    preflight(remote)
-    if action != 'remove':
-        check_slots(remote)
-    plugins = inventory(remote, BASE + '/Plugins')
-    live = BASE + '/' + LIVE
-    if plugins is not None:
-        remote(f'cd {BASE}/Plugins; set -- $(ls -ld .); test "$3" = root; '
-               'case "$1" in drwxr-xr-x|drwx------) ;; *) exit 1 ;; esac')
-    if plugins and 'Pulse' in plugins:
-        verify(remote, live, files)
-        if action == 'remove':
-            backup = '.pulse-backup-' + secrets.token_hex(8)
-            remote(f'cd {BASE}; test ! -L Plugins; test ! -L {LIVE}; '
-                   f'test ! -e {backup}; test ! -L {backup}; mv {LIVE} {backup}')
-            verify(remote, BASE + '/' + backup, files)
-            if inventory(remote, live) is not None:
-                raise ValueError('Проверьте каталог Pulse')
-            print('Pulse выведен из Plugins. Резервная копия', BASE + '/' + backup)
-            return True
-        else:
-            print('Pulse уже установлен. Все четыре файла совпадают.')
-        return
-    if action != 'install':
-        print('Pulse отсутствует в Plugins.')
-        return
-
-    stage = '.pulse-stage-' + secrets.token_hex(8)
-    print('Временный каталог', BASE + '/' + stage, flush=True)
-    remote(f'cd {BASE}; umask 077; mkdir {stage}')
-    for name, data in files.items():
-        remote(f'cd {BASE}; test ! -L {stage}; cd {stage}; umask 077; '
-               'set -- $(ls -ld .); test "$3" = root; test "$1" = drwx------; '
-               f'set -C; cat > {name}; chmod 644 {name}', data)
-    verify(remote, BASE + '/' + stage, files)
-    if plugins is not None and inventory(remote, BASE + '/Plugins') != set():
-        raise ValueError('Состав Plugins изменился')
-    create = 'mkdir Plugins; chmod 755 Plugins; ' if plugins is None else ''
-    remote(f'cd {BASE}; {create}test -d Plugins; test ! -L Plugins; '
-           f'test ! -L {stage}; test ! -e {LIVE}; test ! -L {LIVE}; '
-           f'chmod 755 {stage}; mv {stage} {LIVE}')
+def install(remote, data):
+    stage = BASE + '/.pulse-new-' + secrets.token_hex(8)
+    print('Подготовка', stage, flush=True)
+    remote(f'mkdir {stage}; cd {stage}; ' + PRIVATE + 'set -C; cat > pulse; chmod 700 pulse', data)
+    verify(remote, stage, data)
+    if remote(ENV + stage + '/pulse --self-test').strip() != b'Pulse self-test OK':
+        raise ValueError('Ошибка самопроверки на ГУ')
+    remote(f'test ! -L {APP}; test ! -e {APP}; mv {stage} {APP}')
     try:
-        verify(remote, live, files)
-    except (ValueError, subprocess.SubprocessError, OSError):
-        # Only undo the rename acknowledged in this installation.
-        remote(f'cd {BASE}; test ! -L Plugins; test ! -L {LIVE}; '
-               f'test ! -e {stage}; test ! -L {stage}; mv {LIVE} {stage}')
-        print('Установка отменена. Файлы оставлены вне Plugins.')
+        verify(remote, APP, data)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        remote(f'test ! -L {APP}; test ! -L {stage}; test ! -e {stage}; mv {APP} {stage}')
         raise
-    print('Pulse установлен. Все четыре файла прочитаны обратно и совпадают.')
-    return True
+    print('Pulse установлен и проверен', APP)
 
 
-def restart(remote):
-    try:
-        answer = input('Перезапустить всё ГУ? Временный SSH может отключиться. '
-                       'Введите RESTART для подтверждения или нажмите Enter для отмены: ')
-    except (EOFError, KeyboardInterrupt):
-        answer = ''
-    if answer.strip() != 'RESTART':
-        print('Перезапуск отменён.')
+def collect(remote, logs):
+    raw = remote(SESSION + 'test ! -L events; test -f events; cat events')
+    logs.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=logs, prefix='pulse-', suffix='.log', delete=False) as out:
+        out.write(raw)
+    print(raw.decode(errors='replace')[-1200:])
+    print('Полный журнал', out.name)
+    return raw
+
+
+def deploy(remote, action, data, logs, dsc=None):
+    if remote(TARGET).strip() != b'NBTevo_X20511I':
+        raise ValueError('Нужна NBTevo_X20511I')
+    session = exists(remote, RAM)
+    if action in ('log', 'stop'):
+        if not session:
+            print('Нет сеанса Pulse')
+            return
+        if action == 'stop':
+            remote(SESSION + 'test ! -L stop; touch stop; '
+                   'i=0; while test ! -f done && test "$i" -lt 15; do sleep 1; i=$((i+1)); done; test -f done')
+        collect(remote, logs)
         return
-    try:
-        remote('export LD_LIBRARY_PATH=/opt/car/lib:/opt/sys/lib:/usr/lib:/lib:/boot/lib; '
-               'exec /opt/core/bin/OnOffDSICommander appreset')
-    except (OSError, subprocess.SubprocessError) as error:
-        raise SystemExit('Результат перезапуска неизвестен. Проверьте экран ГУ и SSH. '
-                         'Повторной команды не будет.') from error
-    print('Запрос отправлен. Дождитесь загрузки iDrive и проверьте меню.')
+    installed = exists(remote, APP)
+    if installed:
+        verify(remote, APP, data)
+    if action == 'check':
+        print('Установка проверена' if installed else 'Pulse не установлен')
+        if session:
+            print(remote(SESSION + 'if test -f done; then echo finished; else echo pending; fi').decode())
+        return
+    if session:
+        if remote(SESSION + 'if test -f done; then echo yes; fi').strip() != b'yes':
+            raise ValueError('Сеанс не завершён. Используйте log или stop.')
+        collect(remote, logs)
+        remote(SESSION + f'rm -f stop events done; cd /; rmdir {RAM}')
+    if action == 'remove':
+        if installed:
+            backup = BASE + '/.pulse-backup-' + secrets.token_hex(8)
+            print('Резервная копия', backup, flush=True)
+            remote(f'test ! -L {APP}; test ! -L {backup}; test ! -e {backup}; mv {APP} {backup}')
+            verify(remote, backup, data)
+            if exists(remote, APP):
+                raise ValueError('Не удалось убрать Pulse')
+        print('Pulse отсутствует')
+        return
+    if not installed:
+        if action != 'deploy':
+            raise ValueError('Сначала выполните deploy')
+        install(remote, data)
+    screen = remote(ENV + '/opt/sys/bin/LayerManagerControl get screen 0')
+    if not re.search(rb'resolution:\s*x=1280,\s*y=480\b', screen):
+        raise ValueError('Не подтверждено разрешение 1280x480')
+    option = '--show' if action == 'show' else '--listen'
+    if dsc:
+        if not re.fullmatch(r'(?:[a-fA-F0-9]{2}){1,16}', dsc):
+            raise ValueError('Нужны байты C76 в HEX')
+        option = '--dsc=' + dsc.lower()
+    remote(f'mkdir {RAM}; ' + SESSION + ENV +
+           f'trap "" HUP; (set +e; ulimit -c 0; {APP}/pulse {option}; '
+           'rc=$?; echo "exit=$rc"; echo "$rc" > done) </dev/null >events 2>&1 &')
+    remote(SESSION + 'i=0; while test ! -f done && ! grep -q "^Listening " events && '
+           'test "$i" -lt 10; do sleep 1; i=$((i+1)); done')
+    raw = collect(remote, logs)
+    if b'Listening ' not in raw or b'exit=' in raw:
+        raise ValueError('Запуск не подтверждён. Проверьте log.')
+    print('Pulse слушает кнопки. Два BACK открывают панель, один BACK закрывает.')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['check', 'install', 'remove'])
+    parser.add_argument('action', choices=['deploy','check','start','show','stop','log','remove'])
     parser.add_argument('ip', type=ipaddress.IPv4Address)
-    parser.add_argument('--restart', action='store_true',
-                        help='предложить перезапуск всего ГУ после проверки установки или отката')
+    parser.add_argument('--dsc', help='точное значение C76 в HEX для показа панели')
     args = parser.parse_args()
-    if args.restart and args.action == 'check':
-        parser.error('check выполняет только чтение')
+    if args.dsc is not None and (args.action not in ('start','deploy') or
+            not re.fullmatch(r'(?:[a-fA-F0-9]{2}){1,16}', args.dsc)):
+        parser.error('--dsc требует deploy или start и от 1 до 16 байт HEX')
     try:
         files = package()
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
-            remote = connection(str(args.ip), tmp)
-            if args.restart:
-                remote('test -x /opt/core/bin/OnOffDSICommander')
-            changed = deploy(remote, args.action, files)
-            if args.action == 'check':
-                runtime_status(remote)
-            if args.restart and (changed or args.action == 'install'):
-                restart(remote)
-    except (OSError, ValueError, ET.ParseError, subprocess.SubprocessError) as error:
-        if isinstance(error, subprocess.CalledProcessError):
-            error = f'Ошибка SSH или команды на hu-omap (код {error.returncode})'
-        hint = '' if args.action == 'check' else ' Не перезапускайте ГУ до проверки файлов.'
-        parser.exit(1, f'Остановлено.{hint}\n{error}\n')
+            deploy(connection(str(args.ip), tmp), args.action, files, ROOT/'research/logs/pulse', args.dsc)
+    except subprocess.CalledProcessError as error:
+        parser.exit(1, f'Ошибка SSH или QNX, код {error.returncode}. Проверьте check и log.\n')
+    except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+        parser.exit(1, str(error) + '\n')
 
 
 if __name__ == '__main__':

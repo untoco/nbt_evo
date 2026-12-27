@@ -1,160 +1,101 @@
-"""Run deployment shell fragments against a disposable local HU tree."""
+"""Run Pulse's remote shell commands in a disposable tree."""
 from pathlib import Path
 import runpy
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 
 TOOLS = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(TOOLS))
-api = runpy.run_path(str(TOOLS / 'pulse'))
+sys.path.insert(0,str(TOOLS))
+api = runpy.run_path(str(TOOLS/'pulse'))
+BINARY = b"""#!/bin/sh
+if test "$1" = --self-test; then echo 'Pulse self-test OK'; exit 0; fi
+echo "Listening $1"
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  if test -f stop; then break; fi
+  sleep 0.1
+done
+echo 'end rc=0'
+"""
 
 
-class Plugin(unittest.TestCase):
+class Pulse(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.base = self.root / 'var/opt/hmi/data/ID5'
-        self.base.mkdir(parents=True)
-        self.live = self.base / 'Plugins/Pulse'
-        self.files = api['package']()
-        self.corrupt = ''
-        self.connector = 17
-        self.calls = []
+        scope = tempfile.TemporaryDirectory()
+        self.addCleanup(scope.cleanup)
+        self.root = Path(scope.name)
+        self.app = self.root/'var/opt/pulse-drive'
+        self.app.parent.mkdir(parents=True)
+        self.ram = self.root/'ramdisk/mm/pulse-drive'
+        self.ram.parent.mkdir(parents=True)
+        self.logs = self.root/'logs'
+        self.version = b'NBTevo_X20511I'
+        self.corrupt = False
 
     def remote(self, script, data=b''):
-        self.calls.append(script)
-        if script.startswith('test "$(uname'):
-            return b''
-        if script == 'cat /opt/sys/etc/nbt_version.txt':
-            return b'NBTevo_X20511I\r\n'
-        if script.startswith('cat /opt/hmi/ID5/lib/'):
-            return b'wrong library'
-        if 'ls -a1 /opt/hmi/ID5/data/ro/PluginsCoded;' in script:
-            return b'.\n..\nActiveSeating\nSecurityMenu\n'
-        if script.endswith('.manifest') and 'PluginsCoded' in script:
-            value = self.connector if 'ActiveSeating' in script else 200
-            return f'<plugin><pluginAppConnector><id>{value}</id></pluginAppConnector></plugin>'.encode()
-        if script.startswith('test ! -L /opt/'):
-            return b'absent\n'
-        self.assertIn(api['BASE'], script)
-        cmd = script.replace(api['BASE'], str(self.base)).replace('ls -ld .', 'echo drwx------ 2 root')
-        result = subprocess.check_output(['sh', '-ec', cmd], input=data)
-        if self.corrupt and self.corrupt in script and script.endswith('cat libPulse.so'):
-            return b'corrupt'
+        if script == api['TARGET']:
+            return self.version
+        if 'LayerManagerControl' in script:
+            return b'resolution: x=1280, y=480'
+        self.assertIn('/', script)
+        cmd = script.replace('/var/opt',str(self.app.parent)).replace('/ramdisk/mm',str(self.ram.parent))
+        cmd = cmd.replace('ls -ld .','echo drwx------ 1 root')
+        result = subprocess.check_output(['sh','-ec','umask 077; '+cmd],input=data,stderr=subprocess.PIPE)
+        if self.corrupt and script.endswith('cat pulse'):
+            return b'bad'
         return result
 
-    def execute(self, action):
-        from unittest.mock import patch
-        with patch.dict(api['preflight'].__globals__, LIBS={}):
-            api['deploy'](self.remote, action, self.files)
+    def deploy(self, action, dsc=None):
+        api['deploy'](self.remote,action,BINARY,self.logs,dsc)
 
-    def test_roundtrip(self):
-        self.execute('check')
-        self.assertFalse(self.live.parent.exists())
-        self.execute('install')
-        self.execute('install')
-        self.assertEqual(len([s for s in self.calls if 'cat >' in s]), 4)
-        self.execute('remove')
-        self.assertFalse(self.live.exists())
-        backup, = self.base.glob('.pulse-backup-*')
-        self.assertEqual({p.name: p.read_bytes() for p in backup.iterdir()}, self.files)
-        self.execute('remove')
+    def test_release(self):
+        blob = api['package']()
+        self.assertIn(b'Pulse self-test OK',blob)
+        self.assertNotIn(b'--bench',blob)
+        self.assertIn(b'--listen',blob)
 
-    def test_conflict(self):
-        self.connector = 223
-        with self.assertRaises(ValueError):
-            self.execute('install')
-        self.assertFalse(self.live.parent.exists())
+    def test_lifecycle(self):
+        self.deploy('check')
+        self.assertFalse(self.app.exists())
+        self.deploy('deploy')
+        self.assertEqual((self.app/'pulse').read_bytes(),BINARY)
+        self.deploy('log')
+        self.deploy('stop')
+        self.deploy('deploy','01AB')
+        self.assertIn(b'--dsc=01ab',(self.ram/'events').read_bytes())
+        self.deploy('stop')
+        self.deploy('show')
+        self.assertIn(b'--show',(self.ram/'events').read_bytes())
+        self.deploy('stop')
+        self.deploy('remove')
+        self.assertFalse(self.app.exists())
+        self.assertEqual(next(self.app.parent.glob('.pulse-backup-*/pulse')).read_bytes(),BINARY)
+        self.assertTrue(list(self.logs.glob('*.log')))
 
-    def test_other_version_preserved(self):
-        self.execute('install')
-        changed = self.live / 'Pulse.xml'
-        changed.write_bytes(b'other')
-        for action in ['install', 'remove']:
+    def test_foreign_install(self):
+        self.app.mkdir(mode=0o700)
+        (self.app/'other').write_text('keep')
+        for action in ('remove','deploy','start'):
             with self.assertRaises(ValueError):
-                self.execute(action)
-            self.assertEqual(changed.read_bytes(), b'other')
+                self.deploy(action)
+        self.assertTrue((self.app/'other').exists())
 
-    def test_readback(self):
-        for where in ['.pulse-stage-', '/Plugins/Pulse']:
-            self.corrupt = where
-            with self.assertRaises(ValueError):
-                self.execute('install')
-            self.assertFalse(self.live.exists())
-
-    def test_wrong_framework(self):
+    def test_corruption(self):
+        self.corrupt=True
         with self.assertRaises(ValueError):
-            api['deploy'](self.remote, 'install', self.files)
-        self.assertFalse(self.live.parent.exists())
+            self.deploy('deploy')
+        self.assertFalse(self.app.exists())
+        self.assertFalse(self.ram.exists())
 
-    def test_modified_package(self):
-        folder = self.root / 'release'
-        shutil.copytree(api['PACKAGE'], folder)
-        (folder / 'libPulse.so').write_bytes(b'other')
+    def test_existing_session(self):
+        self.ram.mkdir(mode=0o700)
         with self.assertRaises(ValueError):
-            api['package'](folder)
+            self.deploy('deploy')
+        self.assertFalse(self.app.exists())
 
-    def test_restart_requires_confirmation(self):
-        from unittest.mock import Mock, patch
-        remote = Mock()
-        with patch('builtins.input', side_effect=['', 'RESTART']):
-            api['restart'](remote)
-            remote.assert_not_called()
-            api['restart'](remote)
-        remote.assert_called_once()
-        self.assertTrue(remote.call_args.args[0].endswith('OnOffDSICommander appreset'))
-
-    def test_restart_never_retries_disconnect(self):
-        from unittest.mock import Mock, patch
-        remote = Mock(side_effect=subprocess.CalledProcessError(255, 'ssh'))
-        with patch('builtins.input', return_value='RESTART'), self.assertRaises(SystemExit):
-            api['restart'](remote)
-        remote.assert_called_once()
-
-    def test_restart_cli(self):
-        from unittest.mock import patch
-        for action, flag, result, expected in [
-            ('check', True, None, False), ('install', False, True, False),
-            ('install', True, ValueError('readback'), False),
-            ('install', True, True, True), ('install', True, None, True),
-            ('remove', True, None, False), ('remove', True, True, True),
-        ]:
-            from unittest.mock import Mock
-            restart = Mock()
-            args = ['pulse', action, '192.0.2.1'] + (['--restart'] if flag else [])
-            with patch.object(sys, 'argv', args), patch.dict(
-                api['main'].__globals__, connection=Mock(), restart=restart,
-                deploy=Mock(side_effect=[result])
-            ):
-                if action == 'check' or isinstance(result, ValueError):
-                    with self.assertRaises(SystemExit):
-                        api['main']()
-                else:
-                    api['main']()
-                self.assertEqual(restart.call_count, int(expected))
-
-    def test_read_only_runtime_status(self):
-        from unittest.mock import Mock, patch
-        from io import StringIO
-        for modules, expected in [(b'libhmiremoting.so!', 'нет libPulse.so'),
-                                  (b'libPulse.so', 'загрузил libPulse.so'),
-                                  (b'', 'Не удалось определить')]:
-            remote = Mock(side_effect=[modules,
-                b'syset:> NAME: HMI\r\n FUNC: REMOTE_HMI\nVALUE: NICHT_AKTIV\n'
-                b'syset:> NAME: HMI\n FUNC: A4A\nVALUE: AKTIV\n'
-                b'NAME: OTHER\n FUNC: A4A_REMOTE_APPS\nVALUE: AKTIV\n'])
-            with patch('sys.stdout', new_callable=StringIO) as output:
-                api['runtime_status'](remote)
-            report = output.getvalue()
-            self.assertIn(expected, report)
-            self.assertIn('REMOTE_HMI = NICHT_AKTIV', report)
-            self.assertIn('A4A = AKTIV', report)
-            self.assertIn('A4A_REMOTE_APPS = неизвестно', report)
-            command = remote.call_args.args[0]
-            self.assertEqual(command.count('getc '), 3)
-            for forbidden in ('setc ', 'store', 'appreset'):
-                self.assertNotIn(forbidden, command)
+    def test_wrong_version(self):
+        self.version=b'other'
+        with self.assertRaises(ValueError):
+            self.deploy('deploy')
+        self.assertFalse(self.app.exists())
