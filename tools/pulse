@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Pulse 0.1.0 для NBTevo_X20511I. Без автоматического перезапуска."""
+import argparse
+from hashlib import sha256
+import ipaddress
+from pathlib import Path
+import secrets
+import shlex
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+
+from nbt_keychain import ssh_command
+
+PACKAGE = Path(__file__).resolve().parents[1] / 'releases/pulse-plugin/0.1.0'
+FILES = ('Pulse.manifest', 'Pulse.xml', 'Pulse_ALL_Images.zip', 'libPulse.so')
+SUMS = '1124ed542aabf7c226de9710719fd8bf2578d3fb0cf686a3c7639c21cf5a9f40'
+LIBS = {
+    'libAppFramework.A.so': '86afbba9f4b91b6b20c0765bcef1d4f1798ee8cf6bcff7f6765d8fa9e9d6ea2f',
+    'libCoreFramework.A.so': '3130e897b9809347783f107010c85eb66a8cb348b33d6525fc11a482932b2f32',
+}
+BASE = '/var/opt/hmi/data/ID5'
+LIVE = 'Plugins/Pulse'
+RO = '/opt/hmi/ID5/data/ro'
+
+
+def package(folder=PACKAGE):
+    if (folder.is_symlink() or set(p.name for p in folder.iterdir()) != {*FILES, 'SHA256SUMS'}
+            or any(p.is_symlink() or not p.is_file() for p in folder.iterdir())):
+        raise ValueError('Неверный состав пакета')
+    data = {name: (folder / name).read_bytes() for name in FILES}
+    sums = ''.join(f'{sha256(blob).hexdigest()}  {name}\n' for name, blob in data.items()).encode()
+    if sha256(sums).hexdigest() != SUMS or sums != (folder / 'SHA256SUMS').read_bytes():
+        raise ValueError('SHA-256 пакета Pulse не совпадает')
+    return data
+
+
+def connection(ip, tmp):
+    ssh = ssh_command(ip) + ['-T', '-o', 'HostKeyAlgorithms=+ssh-rsa',
+          '-o', 'StrictHostKeyChecking=yes', '-o', 'ControlMaster=auto',
+          '-o', 'ControlPersist=10', '-o', 'ControlPath=' + tmp + '/socket', 'root@' + ip]
+
+    def remote(script, data=b''):
+        cmd = 'on -f hu-omap sh -c ' + shlex.quote('set -e; ' + script)
+        return subprocess.check_output(ssh + [cmd], input=data, timeout=40)
+    return remote
+
+
+def inventory(remote, path):
+    raw = remote(f'test ! -L {path}; if test -d {path}; then ls -a1 {path}; '
+                 f'else test ! -e {path}; echo absent; fi')
+    if raw.strip() == b'absent':
+        return None
+    entries = set(raw.decode().splitlines())
+    if not {'.', '..'} <= entries:
+        raise ValueError(f'Не удалось проверить {path}')
+    return entries - {'.', '..'}
+
+
+def preflight(remote):
+    remote('test "$(uname -s)" = QNX; test "$(uname -r)" = 6.5.0; '
+           'test "$(uname -m)" = TI-OMAP5432-uEVM; test "$(hostname)" = hu-omap; '
+           f'test -d {BASE}; test ! -L {BASE}; test -L /usr/lib/ldqnx.so.2; '
+           f'cd {BASE}; test -w .; test -x .; set -- $(ls -ld .); test "$3" = root')
+    if remote('cat /opt/sys/etc/nbt_version.txt').strip() != b'NBTevo_X20511I':
+        raise ValueError('Поддерживается только NBTevo_X20511I')
+    for name, digest in LIBS.items():
+        if sha256(remote('cat /opt/hmi/ID5/lib/' + name)).hexdigest() != digest:
+            raise ValueError(f'Другая версия {name}')
+    print('Проверены hu-omap, NBTevo_X20511I и обе библиотеки HMI')
+
+
+def check_slots(remote):
+    # Only the two stock apps on the reference HU are supported in this release.
+    coded = RO + '/PluginsCoded'
+    if inventory(remote, coded) != {'ActiveSeating', 'SecurityMenu'}:
+        raise ValueError('Неизвестный состав PluginsCoded')
+    for name, expected in [('ActiveSeating', '17'), ('SecurityMenu', '200')]:
+        root = ET.fromstring(remote(f'cat {coded}/{name}/{name}.manifest'))
+        ids = [e.text.strip() for e in root.findall('.//pluginAppConnector/id')]
+        if ids != [expected]:
+            raise ValueError(f'Неизвестный connector у {name}')
+    for path in (RO + '/Plugins', '/opt/hmi/data/ro/Plugins', BASE + '/Plugins'):
+        entries = inventory(remote, path) or set()
+        if entries - {'Pulse'}:
+            raise ValueError(f'Обнаружены другие плагины в {path}')
+        if path != BASE + '/Plugins' and entries:
+            raise ValueError(f'Второй Pulse в {path}')
+
+
+def verify(remote, path, files):
+    if inventory(remote, path) != set(files):
+        raise ValueError(f'Неожиданный состав {path}')
+    for name, data in files.items():
+        if remote(f'cd {path}; test -f {name}; test ! -L {name}; cat {name}') != data:
+            raise ValueError(f'Содержимое {path}/{name} отличается')
+
+
+def deploy(remote, action, files):
+    preflight(remote)
+    if action != 'remove':
+        check_slots(remote)
+    plugins = inventory(remote, BASE + '/Plugins')
+    live = BASE + '/' + LIVE
+    if plugins is not None:
+        remote(f'cd {BASE}/Plugins; set -- $(ls -ld .); test "$3" = root; '
+               'case "$1" in drwxr-xr-x|drwx------) ;; *) exit 1 ;; esac')
+    if plugins and 'Pulse' in plugins:
+        verify(remote, live, files)
+        if action == 'remove':
+            backup = '.pulse-backup-' + secrets.token_hex(8)
+            remote(f'cd {BASE}; test ! -L Plugins; test ! -L {LIVE}; '
+                   f'test ! -e {backup}; test ! -L {backup}; mv {LIVE} {backup}')
+            verify(remote, BASE + '/' + backup, files)
+            if inventory(remote, live) is not None:
+                raise ValueError('Проверьте каталог Pulse')
+            print('Pulse выведен из Plugins. Резервная копия', BASE + '/' + backup)
+        else:
+            print('Pulse уже установлен. Все четыре файла совпадают.')
+        return
+    if action != 'install':
+        print('Pulse отсутствует в Plugins.')
+        return
+
+    stage = '.pulse-stage-' + secrets.token_hex(8)
+    print('Временный каталог', BASE + '/' + stage, flush=True)
+    remote(f'cd {BASE}; umask 077; mkdir {stage}')
+    for name, data in files.items():
+        remote(f'cd {BASE}; test ! -L {stage}; cd {stage}; umask 077; '
+               'set -- $(ls -ld .); test "$3" = root; test "$1" = drwx------; '
+               f'set -C; cat > {name}; chmod 644 {name}', data)
+    verify(remote, BASE + '/' + stage, files)
+    if plugins is not None and inventory(remote, BASE + '/Plugins') != set():
+        raise ValueError('Состав Plugins изменился')
+    create = 'mkdir Plugins; chmod 755 Plugins; ' if plugins is None else ''
+    remote(f'cd {BASE}; {create}test -d Plugins; test ! -L Plugins; '
+           f'test ! -L {stage}; test ! -e {LIVE}; test ! -L {LIVE}; '
+           f'chmod 755 {stage}; mv {stage} {LIVE}')
+    try:
+        verify(remote, live, files)
+    except (ValueError, subprocess.SubprocessError, OSError):
+        # Only undo the rename acknowledged in this installation.
+        remote(f'cd {BASE}; test ! -L Plugins; test ! -L {LIVE}; '
+               f'test ! -e {stage}; test ! -L {stage}; mv {LIVE} {stage}')
+        print('Установка отменена. Файлы оставлены вне Plugins.')
+        raise
+    print('Pulse установлен. Все четыре файла прочитаны обратно и совпадают.')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=['check', 'install', 'remove'])
+    parser.add_argument('ip', type=ipaddress.IPv4Address)
+    args = parser.parse_args()
+    try:
+        files = package()
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            deploy(connection(str(args.ip), tmp), args.action, files)
+    except (OSError, ValueError, ET.ParseError, subprocess.SubprocessError) as error:
+        if isinstance(error, subprocess.CalledProcessError):
+            error = f'Ошибка SSH или команды на hu-omap (код {error.returncode})'
+        hint = '' if args.action == 'check' else ' Не перезапускайте ГУ до проверки файлов.'
+        parser.exit(1, f'Остановлено.{hint}\n{error}\n')
+
+
+if __name__ == '__main__':
+    main()

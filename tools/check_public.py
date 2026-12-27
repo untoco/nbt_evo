@@ -35,8 +35,24 @@ def main():
     failures = []
     sys.path.insert(0, str(ROOT / 'tools'))
     load = runpy.run_path(str(ROOT / 'tools/nbt-deploy'))['release']
+    plugin = runpy.run_path(str(ROOT / 'tools/pulse'))
+    release_dir = plugin['PACKAGE'].relative_to(ROOT)
+    expected = {str(release_dir / f) for f in (*plugin['FILES'], 'SHA256SUMS')}
     names = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')
+    reviewed = set()
+    try:
+        if not expected.issubset(names):
+            raise ValueError('incomplete tracked plugin')
+        plugin['package']()
+        reviewed = expected
+    except (ValueError, OSError) as error:
+        failures.append(f'Pulse: {error}')
     for name in filter(None, names):
+        if name in reviewed:
+            for issue in issues(name, (ROOT / name).read_bytes()):
+                if issue != 'binary input requires separate review':
+                    failures.append(f'{name}: {issue}')
+            continue
         if name.startswith('releases/'):
             folder = Path(name).parent
             if (not re.fullmatch(r'releases/pulse/[0-9]+[.][0-9]+[.][0-9]+', str(folder))

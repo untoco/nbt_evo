@@ -1,0 +1,99 @@
+"""Run deployment shell fragments against a disposable local HU tree."""
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOLS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOOLS))
+api = runpy.run_path(str(TOOLS / 'pulse'))
+
+
+class Plugin(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.base = self.root / 'var/opt/hmi/data/ID5'
+        self.base.mkdir(parents=True)
+        self.live = self.base / 'Plugins/Pulse'
+        self.files = api['package']()
+        self.corrupt = ''
+        self.connector = 17
+        self.calls = []
+
+    def remote(self, script, data=b''):
+        self.calls.append(script)
+        if script.startswith('test "$(uname'):
+            return b''
+        if script == 'cat /opt/sys/etc/nbt_version.txt':
+            return b'NBTevo_X20511I\r\n'
+        if script.startswith('cat /opt/hmi/ID5/lib/'):
+            return b'wrong library'
+        if 'ls -a1 /opt/hmi/ID5/data/ro/PluginsCoded;' in script:
+            return b'.\n..\nActiveSeating\nSecurityMenu\n'
+        if script.endswith('.manifest') and 'PluginsCoded' in script:
+            value = self.connector if 'ActiveSeating' in script else 200
+            return f'<plugin><pluginAppConnector><id>{value}</id></pluginAppConnector></plugin>'.encode()
+        if script.startswith('test ! -L /opt/'):
+            return b'absent\n'
+        self.assertIn(api['BASE'], script)
+        cmd = script.replace(api['BASE'], str(self.base)).replace('ls -ld .', 'echo drwx------ 2 root')
+        result = subprocess.check_output(['sh', '-ec', cmd], input=data)
+        if self.corrupt and self.corrupt in script and script.endswith('cat libPulse.so'):
+            return b'corrupt'
+        return result
+
+    def execute(self, action):
+        from unittest.mock import patch
+        with patch.dict(api['preflight'].__globals__, LIBS={}):
+            api['deploy'](self.remote, action, self.files)
+
+    def test_roundtrip(self):
+        self.execute('check')
+        self.assertFalse(self.live.parent.exists())
+        self.execute('install')
+        self.execute('install')
+        self.assertEqual(len([s for s in self.calls if 'cat >' in s]), 4)
+        self.execute('remove')
+        self.assertFalse(self.live.exists())
+        backup, = self.base.glob('.pulse-backup-*')
+        self.assertEqual({p.name: p.read_bytes() for p in backup.iterdir()}, self.files)
+        self.execute('remove')
+
+    def test_conflict(self):
+        self.connector = 223
+        with self.assertRaises(ValueError):
+            self.execute('install')
+        self.assertFalse(self.live.parent.exists())
+
+    def test_other_version_preserved(self):
+        self.execute('install')
+        changed = self.live / 'Pulse.xml'
+        changed.write_bytes(b'other')
+        for action in ['install', 'remove']:
+            with self.assertRaises(ValueError):
+                self.execute(action)
+            self.assertEqual(changed.read_bytes(), b'other')
+
+    def test_readback(self):
+        for where in ['.pulse-stage-', '/Plugins/Pulse']:
+            self.corrupt = where
+            with self.assertRaises(ValueError):
+                self.execute('install')
+            self.assertFalse(self.live.exists())
+
+    def test_wrong_framework(self):
+        with self.assertRaises(ValueError):
+            api['deploy'](self.remote, 'install', self.files)
+        self.assertFalse(self.live.parent.exists())
+
+    def test_modified_package(self):
+        folder = self.root / 'release'
+        shutil.copytree(api['PACKAGE'], folder)
+        (folder / 'libPulse.so').write_bytes(b'other')
+        with self.assertRaises(ValueError):
+            api['package'](folder)
