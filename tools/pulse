@@ -13,9 +13,10 @@ import tempfile
 from nbt_keychain import ssh_command
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / 'releases/pulse/0.3.2'
-SHA = 'b703a0959c12249bdb7c85d223bc7b87599c1cd0e96bb190557b328d2df640fa'
-OLD_SHA = '1a5b6cb6ea1d264ee42e1580fd77f4ff7eeec9379ad717915f1558a6f206c827'
+PACKAGE = ROOT / 'releases/pulse/0.3.3'
+SHA = 'da9216b8932ae782a62610817fb847665d65fec6e925dd6d2fb3bab6bd6ba1de'
+OLD_SHA = 'b703a0959c12249bdb7c85d223bc7b87599c1cd0e96bb190557b328d2df640fa'
+PREVIOUS_SHA = '1a5b6cb6ea1d264ee42e1580fd77f4ff7eeec9379ad717915f1558a6f206c827'
 EARLIER_SHA = 'eb0df1132cc29f5ae370b8d09834d7b1c01b2a736dee3e12b71a71b1c2468400'
 GUARD = ROOT / 'tools/pulse-layer.sh'
 LEGACY_SHA = 'a33dad7ba13d89a1b1d544b33d33a470429a9b3a68d1af350054b6bdf08d8332'
@@ -101,7 +102,13 @@ def collect(remote, logs):
     logs.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=logs, prefix='pulse-', suffix='.log', delete=False) as out:
         out.write(raw)
-    print(raw.decode(errors='replace')[-1200:])
+    lines = raw.decode(errors='replace').splitlines()
+    summary = [line for line in lines if line.startswith(('cluster registry ', 'rx total=', 'layer ')) or
+               ' key c20 ' in line or ' get e501 ' in line]
+    if len(lines) > 25 and summary:
+        print('\n'.join([summary[0]] + summary[1:][-14:] + lines[-2:]))
+    else:
+        print('\n'.join(lines[-25:]))
     print('Полный журнал', out.name)
     return raw
 
@@ -160,7 +167,7 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
     if installed:
         current = read_app(remote, APP)
         if current != data:
-            version = {EARLIER_SHA: '0.3.0', OLD_SHA: '0.3.1', LEGACY_SHA: '0.2.0'}.get(sha256(current).hexdigest())
+            version = {PREVIOUS_SHA: '0.3.1', EARLIER_SHA: '0.3.0', OLD_SHA: '0.3.2', LEGACY_SHA: '0.2.0'}.get(sha256(current).hexdigest())
             if not version:
                 raise ValueError('Неизвестный файл Pulse. Замена запрещена.')
             previous = current
@@ -183,14 +190,14 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
     if action == 'rollback':
         if not installed:
             raise ValueError('Нет установленного Pulse')
-        if previous is not None and version != '0.3.1':
+        if previous is not None and version != '0.3.2':
             raise ValueError('Установлена более ранняя версия')
         if previous is None:
-            old = (ROOT / 'releases/pulse/0.3.1/pulse').read_bytes()
+            old = (ROOT / 'releases/pulse/0.3.2/pulse').read_bytes()
             if sha256(old).hexdigest() != OLD_SHA:
-                raise ValueError('Неверная контрольная сумма 0.3.1')
+                raise ValueError('Неверная контрольная сумма 0.3.2')
             install(remote, old, data)
-        print('Установлен Pulse 0.3.1 без запуска')
+        print('Установлен Pulse 0.3.2 без запуска')
         return
     if action == 'remove':
         if installed:
