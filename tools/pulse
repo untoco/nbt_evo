@@ -138,6 +138,7 @@ def check_surfaces(remote, installed):
               'echo detached || echo busy').strip() != b'detached':
         raise ValueError('Не подтверждено завершение владельца 1300')
     print('Осталась запись 1300 без окна и слоя. Проверим владельца нового окна.')
+    return owner
 
 
 def deploy(remote, action, data, logs, dsc=None, show=False, read=False):
@@ -203,7 +204,7 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False):
     screen = remote(ENV + '/opt/sys/bin/LayerManagerControl get screen 0')
     if not re.search(rb'resolution:\s*x=1280,\s*y=480\b', screen):
         raise ValueError('Не подтверждено разрешение 1280x480')
-    check_surfaces(remote, installed)
+    detached = check_surfaces(remote, installed)
     option = '--show' if action == 'show' or show else '--listen'
     if read:
         option = '--read'
@@ -211,7 +212,7 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False):
         if not re.fullmatch(r'(?:[a-fA-F0-9]{2}){1,16}', dsc):
             raise ValueError('Нужны байты C76 в HEX')
         option = '--dsc=' + dsc.lower()
-    guard = GUARD.read_bytes()
+    guard = ('detached=' + (detached or '') + '\n').encode() + GUARD.read_bytes()
     if not installed or previous is not None:
         if action != 'deploy':
             raise ValueError('Сначала выполните deploy')

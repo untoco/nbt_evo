@@ -20,9 +20,24 @@ pulse_order() {
 
 pulse_owned() {
     info=$("$ctl" get surface 1300) || return 1
-    echo "$info" | grep -qE "created by pid:[[:space:]]*$child[[:space:]]*$" &&
-    ! echo "$info" | grep -qE 'native surface:[[:space:]]*4294967295[[:space:]]*$' &&
-    echo "$info" | grep -qE 'native surface:[[:space:]]*[1-9][0-9]*[[:space:]]*$'
+    echo "$info" | grep -qE 'native surface:[[:space:]]*4294967295[[:space:]]*$' && return 1
+    echo "$info" | grep -qE 'native surface:[[:space:]]*[1-9][0-9]*[[:space:]]*$' || return 1
+    echo "$info" | grep -qE "created by pid:[[:space:]]*$child[[:space:]]*$" && return 0
+
+    # LayerManager retains the first creator across Screen window lifetimes.
+    test -n "${detached:-}" && test ! -e "/proc/$detached" &&
+        test ! -e "/dev/screen/$detached" || return 1
+    echo "$info" | grep -qE "created by pid:[[:space:]]*$detached[[:space:]]*$" || return 1
+    if test "$armed" = no; then
+        echo "$info" | grep -qE 'on layer:[[:space:]]*$' || return 1
+    fi
+    for win in /dev/screen/"$child"/win-*; do
+        file="$win/${win##*/}"
+        test -r "$file" || continue
+        grep -qE '^id string = 1300[[:space:]]*$' "$file" &&
+            grep -qE '^metrics[.]total[.]posts[.]count = [1-9][0-9]*[[:space:]]*$' "$file" && return 0
+    done
+    return 1
 }
 
 pulse_restore() {

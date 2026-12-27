@@ -14,7 +14,8 @@ case "$*" in
     'get surface 256') echo '- visibility:         1' ;;
     'get surface 1300')
         echo "- created by pid:       $(cat owner)"
-        echo "- native surface:     2114280" ;;
+        echo "- native surface:     2114280"
+        echo "- on layer:     " ;;
     'set layer 2147483648 render order 0x514,0x100')
         echo '1300(0x514), 256(0x100),' > order
         if test -f fail; then exit 1; fi ;;
@@ -26,7 +27,8 @@ esac
 
 
 class Layer(unittest.TestCase):
-    def simulate(self, owner='123', order='256(0x100),', signal=': > ended', fail=False, native='2114280'):
+    def simulate(self, owner='123', order='256(0x100),', signal=': > ended', fail=False, native='2114280',
+                 detached='', window=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root/'control').write_text(FAKE.replace('2114280',native))
@@ -36,8 +38,14 @@ class Layer(unittest.TestCase):
             (root/'window').touch()
             if fail:
                 (root/'fail').touch()
-            command = f'. "$1"; ctl=./control; sleep() {{ {signal}; }}; pulse_guard 123'
-            result = subprocess.run(['sh','-c',command,'test',str(GUARD)], cwd=root,
+            guard = root/'guard'
+            guard.write_text(GUARD.read_text().replace('/dev/screen/', './screen/').replace('/proc/', './proc/'))
+            if window:
+                folder = root/'screen/123/win-1'
+                folder.mkdir(parents=True)
+                (folder/'win-1').write_text(window)
+            command = f'. "$1"; detached={detached}; ctl=./control; sleep() {{ {signal}; }}; pulse_guard 123'
+            result = subprocess.run(['sh','-c',command,'test',str(guard)], cwd=root,
                                     text=True,capture_output=True,timeout=4,check=True)
             self.assertEqual(result.stderr,'')
             self.calls = (root/'calls').read_text()
@@ -55,6 +63,16 @@ class Layer(unittest.TestCase):
     def test_missing_native_window(self):
         self.simulate(native='4294967295')
         self.assertNotIn('set ',self.calls)
+
+    def test_retained_creator(self):
+        posted = 'id string = 1300\nmetrics.total.posts.count = 181\n'
+        out = self.simulate(owner='456', detached='456', window=posted)
+        self.assertIn('layer restored',out)
+        for owner, window in [('457',posted), ('456',None),
+                              ('456',posted.replace('1300','13001')),
+                              ('456',posted.replace('181','0'))]:
+            self.simulate(owner=owner, detached='456', window=window)
+            self.assertNotIn('set ',self.calls)
 
     def test_partial_apply(self):
         self.assertIn('layer restored',self.simulate(fail=True))

@@ -144,7 +144,7 @@ exit 9
             return state
 
         info, state = stale, b'detached\r\n'
-        api['check_surfaces'](probe, True)
+        self.assertEqual(api['check_surfaces'](probe, True), '123')
         for info, state in [(stale, b'busy'), (stale, b''),
                             (stale.replace(b'4294967295', b'55'), b'detached'),
                             (stale.replace(b'on layer:', b'on layer: 1'), b'detached'),
