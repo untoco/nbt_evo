@@ -68,7 +68,7 @@ class Pulse(unittest.TestCase):
 
     def old_app(self):
         self.app.mkdir(mode=0o700)
-        old = (TOOLS.parent / 'releases/pulse/0.3.2/pulse').read_bytes()
+        old = (TOOLS.parent / 'releases/pulse/0.3.3/pulse').read_bytes()
         (self.app/'pulse').write_bytes(old)
         (self.app/'pulse').chmod(0o700)
         return old
@@ -86,6 +86,18 @@ class Pulse(unittest.TestCase):
         api['deploy'](self.remote,'deploy',BINARY,self.logs,read=True)
         self.assertIn(b'Listening --read',(self.ram/'events').read_bytes())
         self.deploy('stop')
+
+    def test_drive_options(self):
+        opts = api['drive_options']
+        codes = 'CC2:01,02,03,04,05,06,07,08'
+        self.assertEqual(opts(None,'AB',codes),'--fes=ab --map='+codes.lower())
+        for bad in [codes+';', codes[:-1]+'1', codes[:-1], codes.replace('CC2','221'), '']:
+            with self.assertRaises(ValueError):
+                opts(None,None,bad)
+        with self.assertRaises(ValueError):
+            opts('01','02',None)
+        with self.assertRaises(ValueError):
+            opts(None,'FF;exit',None)
 
     def test_background_default(self):
         self.old_app()
