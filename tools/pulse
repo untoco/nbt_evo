@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pulse 0.1.0 для NBTevo_X20511I. Без автоматического перезапуска."""
+"""Pulse 0.1.0 для NBTevo_X20511I. Перезапуск только с подтверждением."""
 import argparse
 from hashlib import sha256
 import ipaddress
@@ -115,6 +115,7 @@ def deploy(remote, action, files):
             if inventory(remote, live) is not None:
                 raise ValueError('Проверьте каталог Pulse')
             print('Pulse выведен из Plugins. Резервная копия', BASE + '/' + backup)
+            return True
         else:
             print('Pulse уже установлен. Все четыре файла совпадают.')
         return
@@ -145,17 +146,45 @@ def deploy(remote, action, files):
         print('Установка отменена. Файлы оставлены вне Plugins.')
         raise
     print('Pulse установлен. Все четыре файла прочитаны обратно и совпадают.')
+    return True
+
+
+def restart(remote):
+    try:
+        answer = input('Перезапустить всё ГУ? Временный SSH может отключиться. '
+                       'Введите RESTART для подтверждения или нажмите Enter для отмены: ')
+    except (EOFError, KeyboardInterrupt):
+        answer = ''
+    if answer.strip() != 'RESTART':
+        print('Перезапуск отменён.')
+        return
+    try:
+        remote('export LD_LIBRARY_PATH=/opt/car/lib:/opt/sys/lib:/usr/lib:/lib:/boot/lib; '
+               'exec /opt/core/bin/OnOffDSICommander appreset')
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SystemExit('Результат перезапуска неизвестен. Проверьте экран ГУ и SSH. '
+                         'Повторной команды не будет.') from error
+    print('Запрос отправлен. Дождитесь загрузки iDrive и проверьте меню.')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['check', 'install', 'remove'])
     parser.add_argument('ip', type=ipaddress.IPv4Address)
+    parser.add_argument('--restart', action='store_true',
+                        help='предложить перезапуск всего ГУ после проверки установки или отката')
     args = parser.parse_args()
+    if args.restart and args.action == 'check':
+        parser.error('check выполняет только чтение')
     try:
         files = package()
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
-            deploy(connection(str(args.ip), tmp), args.action, files)
+            remote = connection(str(args.ip), tmp)
+            if args.restart:
+                remote('test -x /opt/core/bin/OnOffDSICommander')
+            changed = deploy(remote, args.action, files)
+            if args.restart and (changed or args.action == 'install'):
+                restart(remote)
     except (OSError, ValueError, ET.ParseError, subprocess.SubprocessError) as error:
         if isinstance(error, subprocess.CalledProcessError):
             error = f'Ошибка SSH или команды на hu-omap (код {error.returncode})'

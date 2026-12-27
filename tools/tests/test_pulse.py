@@ -97,3 +97,42 @@ class Plugin(unittest.TestCase):
         (folder / 'libPulse.so').write_bytes(b'other')
         with self.assertRaises(ValueError):
             api['package'](folder)
+
+    def test_restart_requires_confirmation(self):
+        from unittest.mock import Mock, patch
+        remote = Mock()
+        with patch('builtins.input', side_effect=['', 'RESTART']):
+            api['restart'](remote)
+            remote.assert_not_called()
+            api['restart'](remote)
+        remote.assert_called_once()
+        self.assertTrue(remote.call_args.args[0].endswith('OnOffDSICommander appreset'))
+
+    def test_restart_never_retries_disconnect(self):
+        from unittest.mock import Mock, patch
+        remote = Mock(side_effect=subprocess.CalledProcessError(255, 'ssh'))
+        with patch('builtins.input', return_value='RESTART'), self.assertRaises(SystemExit):
+            api['restart'](remote)
+        remote.assert_called_once()
+
+    def test_restart_cli(self):
+        from unittest.mock import patch
+        for action, flag, result, expected in [
+            ('check', True, None, False), ('install', False, True, False),
+            ('install', True, ValueError('readback'), False),
+            ('install', True, True, True), ('install', True, None, True),
+            ('remove', True, None, False), ('remove', True, True, True),
+        ]:
+            from unittest.mock import Mock
+            restart = Mock()
+            args = ['pulse', action, '192.0.2.1'] + (['--restart'] if flag else [])
+            with patch.object(sys, 'argv', args), patch.dict(
+                api['main'].__globals__, connection=Mock(), restart=restart,
+                deploy=Mock(side_effect=[result])
+            ):
+                if action == 'check' or isinstance(result, ValueError):
+                    with self.assertRaises(SystemExit):
+                        api['main']()
+                else:
+                    api['main']()
+                self.assertEqual(restart.call_count, int(expected))
