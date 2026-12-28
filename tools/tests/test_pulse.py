@@ -69,7 +69,7 @@ class Pulse(unittest.TestCase):
 
     def old_app(self):
         self.app.mkdir(mode=0o700)
-        old = (TOOLS.parent / 'releases/pulse/0.4.5/pulse').read_bytes()
+        old = (TOOLS.parent / 'releases/pulse/0.4.6/pulse').read_bytes()
         (self.app/'pulse').write_bytes(old)
         (self.app/'pulse').chmod(0o700)
         return old
@@ -114,6 +114,17 @@ class Pulse(unittest.TestCase):
         api['deploy'](self.remote,'deploy',BINARY,self.logs,keys=True)
         self.assertIn(b'Listening --keys',(self.ram/'events').read_bytes())
         self.deploy('stop')
+
+    def test_observe(self):
+        self.old_app()
+        api['deploy'](self.remote, 'deploy', BINARY, self.logs, observe=True)
+        self.assertIn('Listening --observe', (self.ram/'events').read_text())
+        self.assertFalse((self.ram/'layer.sh').exists())
+        self.deploy('observe')
+        self.assertIn('Listening --observe', (self.ram/'events').read_text())
+        for flag in ('functions', 'sizes', 'keys', 'show', 'parked'):
+            with self.assertRaises(ValueError):
+                api['deploy'](self.remote, 'deploy', BINARY, self.logs, observe=True, **{flag: True})
 
     def test_function_ranges(self):
         raw = b'cluster functions op=c bytes=5\ncluster range=c03-c0a\ncluster functions ranges=2\nexit=0\n'
