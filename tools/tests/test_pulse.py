@@ -126,6 +126,13 @@ class Pulse(unittest.TestCase):
             with self.assertRaises(ValueError):
                 api['deploy'](self.remote, 'deploy', BINARY, self.logs, observe=True, **{flag: True})
 
+    def test_observe_summary(self):
+        line = 'cluster swap 06->05 requests=0 results=1'
+        raw = f'cluster observe ms=20000 terminal=1 matched=1\n{line}\nexit=0\n'.encode()
+        with patch('builtins.print') as output:
+            api['collect'](Mock(return_value=raw), self.logs)
+        self.assertIn(line, output.call_args_list[0].args[0])
+
     def test_function_ranges(self):
         raw = b'cluster functions op=c bytes=5\ncluster range=c03-c0a\ncluster functions ranges=2\nexit=0\n'
         with patch('builtins.print') as output:

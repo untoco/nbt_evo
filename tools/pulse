@@ -13,8 +13,9 @@ import tempfile
 from nbt_keychain import ssh_command
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / 'releases/pulse/0.4.7'
-SHA = 'b2153264d8825e21ddf8389c44dc06865d0a2ab748eaf0d27bc3a59a4ce6b76a'
+PACKAGE = ROOT / 'releases/pulse/0.4.8'
+SHA = '06b7be11350581ce1b74d75616e98c07cf4dd968d668de8a1abd3a4068c7146e'
+OBSERVE_SHA = 'b2153264d8825e21ddf8389c44dc06865d0a2ab748eaf0d27bc3a59a4ce6b76a'
 OLD_SHA = '661ec133060b0aa2bf07d5e668cdf0ef8fb9212ea2a03519a50a9bedd5fcc36c'
 FUNCTIONS_SHA = '0fe4b888e4b96e3bd61a2fc2c3fe380c0a859b8c0d5700ebcb46e5600259696c'
 CONTROL_SHA = 'ae36698f891ddc603fc5b10d0202c17b4bc988fbac357a4acccd12acd83633bf'
@@ -116,7 +117,7 @@ def collect(remote, logs):
     if any(line.startswith(('cluster sizes=', 'cluster functions ', 'cluster observe ')) for line in lines):
         print('\n'.join(line for line in lines if line.startswith(
             ('cluster registry ', 'cluster request ', 'cluster dsi ', 'cluster control ',
-             'cluster observe ', 'cluster handle=', 'cluster functions ', 'cluster range=', 'cluster response ', 'cluster area=', 'cluster error ', 'cluster sizes=', 'grid ', 'rx total=', 'exit='))))
+             'cluster observe ', 'cluster handle=', 'cluster swap ', 'cluster functions ', 'cluster range=', 'cluster response ', 'cluster area=', 'cluster error ', 'cluster sizes=', 'grid ', 'rx total=', 'exit='))))
     elif len(lines) > 25 and summary:
         latest = {}
         for line in lines:
@@ -221,7 +222,7 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
     if installed:
         current = read_app(remote, APP)
         if current != data:
-            version = {DRIVE_SHA: '0.3.3', KEYS_SHA: '0.3.2', PREVIOUS_SHA: '0.3.1', EARLIER_SHA: '0.3.0', BASE_SHA: '0.4.0', SURVEY_SHA: '0.4.1', SHORT_SHA: '0.4.2', PAD_SHA: '0.4.3', CONTROL_SHA: '0.4.4', FUNCTIONS_SHA: '0.4.5', OLD_SHA: '0.4.6', LEGACY_SHA: '0.2.0'}.get(sha256(current).hexdigest())
+            version = {DRIVE_SHA: '0.3.3', KEYS_SHA: '0.3.2', PREVIOUS_SHA: '0.3.1', EARLIER_SHA: '0.3.0', BASE_SHA: '0.4.0', SURVEY_SHA: '0.4.1', SHORT_SHA: '0.4.2', PAD_SHA: '0.4.3', CONTROL_SHA: '0.4.4', FUNCTIONS_SHA: '0.4.5', OLD_SHA: '0.4.6', OBSERVE_SHA: '0.4.7', LEGACY_SHA: '0.2.0'}.get(sha256(current).hexdigest())
             if not version:
                 raise ValueError('Неизвестный файл Pulse. Замена запрещена.')
             previous = current
