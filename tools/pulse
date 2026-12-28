@@ -13,8 +13,9 @@ import tempfile
 from nbt_keychain import ssh_command
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / 'releases/pulse/0.4.8'
-SHA = '06b7be11350581ce1b74d75616e98c07cf4dd968d668de8a1abd3a4068c7146e'
+PACKAGE = ROOT / 'releases/pulse/0.4.9'
+SHA = '296da74903762b417a5cef47764d4f4c13a76dbf8d72aa062f75f55168096efb'
+PAIRS_SHA = '06b7be11350581ce1b74d75616e98c07cf4dd968d668de8a1abd3a4068c7146e'
 OBSERVE_SHA = 'b2153264d8825e21ddf8389c44dc06865d0a2ab748eaf0d27bc3a59a4ce6b76a'
 OLD_SHA = '661ec133060b0aa2bf07d5e668cdf0ef8fb9212ea2a03519a50a9bedd5fcc36c'
 FUNCTIONS_SHA = '0fe4b888e4b96e3bd61a2fc2c3fe380c0a859b8c0d5700ebcb46e5600259696c'
@@ -27,6 +28,7 @@ DRIVE_SHA = 'da9216b8932ae782a62610817fb847665d65fec6e925dd6d2fb3bab6bd6ba1de'
 KEYS_SHA = 'b703a0959c12249bdb7c85d223bc7b87599c1cd0e96bb190557b328d2df640fa'
 PREVIOUS_SHA = '1a5b6cb6ea1d264ee42e1580fd77f4ff7eeec9379ad717915f1558a6f206c827'
 EARLIER_SHA = 'eb0df1132cc29f5ae370b8d09834d7b1c01b2a736dee3e12b71a71b1c2468400'
+PROBES = ('fill06', 'line06', 'fill05', 'line05', 'clear06', 'clear05')
 GUARD = ROOT / 'tools/pulse-layer.sh'
 LEGACY_SHA = 'a33dad7ba13d89a1b1d544b33d33a470429a9b3a68d1af350054b6bdf08d8332'
 BASE = '/var/opt'
@@ -117,7 +119,7 @@ def collect(remote, logs):
     if any(line.startswith(('cluster sizes=', 'cluster functions ', 'cluster observe ')) for line in lines):
         print('\n'.join(line for line in lines if line.startswith(
             ('cluster registry ', 'cluster request ', 'cluster dsi ', 'cluster control ',
-             'cluster observe ', 'cluster handle=', 'cluster swap ', 'cluster functions ', 'cluster range=', 'cluster response ', 'cluster area=', 'cluster error ', 'cluster sizes=', 'grid ', 'rx total=', 'exit='))))
+             'cluster observe ', 'cluster handle=', 'cluster swap ', 'probe ', 'cluster functions ', 'cluster range=', 'cluster response ', 'cluster area=', 'cluster error ', 'cluster sizes=', 'grid ', 'rx total=', 'exit='))))
     elif len(lines) > 25 and summary:
         latest = {}
         for line in lines:
@@ -198,9 +200,9 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
         raise ValueError('--observe применяется отдельно с deploy')
     if functions and (action!='deploy' or sizes):
         raise ValueError('--functions применяется отдельно с deploy')
-    diagnostic = action in ('sizes','grid','functions','observe') or sizes or functions or observe
-    if (sizes and action!='deploy') or parked!=(action=='grid'):
-        raise ValueError('Для grid подтвердите стоянку и отсутствие маршрута флагом --parked-no-route')
+    diagnostic = action in PROBES or action in ('sizes','grid','functions','observe') or sizes or functions or observe
+    if (sizes and action!='deploy') or parked!=(action=='grid' or action in PROBES):
+        raise ValueError('Для графики подтвердите стоянку и отсутствие маршрута флагом --parked-no-route')
     if diagnostic and (show or read or keys or option!='--listen'):
         raise ValueError('Проверку приборки запускайте отдельно')
     if option!='--listen' and (action not in ('deploy','start') or show or read or keys):
@@ -222,7 +224,7 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
     if installed:
         current = read_app(remote, APP)
         if current != data:
-            version = {DRIVE_SHA: '0.3.3', KEYS_SHA: '0.3.2', PREVIOUS_SHA: '0.3.1', EARLIER_SHA: '0.3.0', BASE_SHA: '0.4.0', SURVEY_SHA: '0.4.1', SHORT_SHA: '0.4.2', PAD_SHA: '0.4.3', CONTROL_SHA: '0.4.4', FUNCTIONS_SHA: '0.4.5', OLD_SHA: '0.4.6', OBSERVE_SHA: '0.4.7', LEGACY_SHA: '0.2.0'}.get(sha256(current).hexdigest())
+            version = {DRIVE_SHA: '0.3.3', KEYS_SHA: '0.3.2', PREVIOUS_SHA: '0.3.1', EARLIER_SHA: '0.3.0', BASE_SHA: '0.4.0', SURVEY_SHA: '0.4.1', SHORT_SHA: '0.4.2', PAD_SHA: '0.4.3', CONTROL_SHA: '0.4.4', FUNCTIONS_SHA: '0.4.5', OLD_SHA: '0.4.6', OBSERVE_SHA: '0.4.7', PAIRS_SHA: '0.4.8', LEGACY_SHA: '0.2.0'}.get(sha256(current).hexdigest())
             if not version:
                 raise ValueError('Неизвестный файл Pulse. Замена запрещена.')
             previous = current
@@ -272,7 +274,7 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
             mode = '--' + action
         if not installed or previous is not None:
             if action!='deploy':
-                flag = '--sizes' if action=='grid' else mode
+                flag = '--functions' if action in PROBES else '--sizes' if action=='grid' else mode
                 raise ValueError(f'Сначала выполните deploy с {flag}')
             install(remote, data, previous)
         print('Проверка приборки', mode, flush=True)
@@ -282,6 +284,8 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
         raw = collect(remote, logs)
         if not raw.rstrip().endswith(b'\nexit=0'):
             raise ValueError('Проверка приборки не завершена успешно. Сохраните журнал.')
+        if action in PROBES:
+            print('Проверьте возврат штатной индикации. Ответ приборки не подтверждает видимость.')
         if action=='grid':
             print('Проверьте, что разметка исчезла и штатная индикация вернулась.')
         return
@@ -316,14 +320,31 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
     print('Процесс Pulse запущен. Приём кнопок и видимость окна проверяются отдельно.')
 
 
+def graphics_menu(remote, data, logs):
+    print('Только на стоянке без маршрута, предупреждений и других приложений вывода.')
+    print('Проверка изменяет общие области приборки. Очистка удаляет все объекты выбранной области.')
+    print('При нарушении штатной индикации прекратите тесты.')
+    while True:
+        print('1 заливка 06   2 контур 06   3 заливка 05   4 контур 05   Enter выход')
+        choice = input('Выберите один тест > ').strip()
+        if not choice:
+            return
+        if choice not in ('1', '2', '3', '4'):
+            continue
+        mode = PROBES[int(choice)-1]
+        deploy(remote, mode, data, logs, parked=True)
+        if input('Штатная индикация вернулась? Для продолжения введите OK > ').strip() != 'OK':
+            return
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['deploy','check','start','show','stop','log','remove','rollback','sizes','grid','functions','observe'])
+    parser.add_argument('action', choices=['deploy','check','start','show','stop','log','remove','rollback','sizes','grid','functions','observe','graphics',*PROBES])
     parser.add_argument('ip', type=ipaddress.IPv4Address)
     parser.add_argument('--observe', action='store_true', help='при deploy наблюдать 82.00 в течение 20 секунд')
     parser.add_argument('--functions', action='store_true', help='при deploy запросить только список функций 82.00')
     parser.add_argument('--sizes', action='store_true', help='при deploy только запросить размеры областей приборки')
-    parser.add_argument('--parked-no-route', action='store_true', help='для grid: машина стоит и штатный маршрут выключен')
+    parser.add_argument('--parked-no-route', action='store_true', help='для grid и графики: машина стоит и штатный маршрут выключен')
     parser.add_argument('--show', action='store_true', help='открыть панель сразу при deploy')
     parser.add_argument('--read', action='store_true', help='открыть панель и запросить статусы Vehicle')
     parser.add_argument('--keys', action='store_true', help='прочитать Vehicle и статусы клавиш E5')
@@ -343,8 +364,17 @@ def main():
     try:
         files = package()
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
-            deploy(connection(str(args.ip), tmp), args.action, files, ROOT/'research/logs/pulse', args.dsc, args.show, args.read, args.keys,
+            remote = connection(str(args.ip), tmp)
+            if args.action == 'graphics':
+                if not args.parked_no_route or any((args.sizes,args.observe,args.functions,args.keys,
+                        args.show,args.read,args.gear_map is not None,args.dsc is not None,args.fes is not None)):
+                    parser.error('Для graphics укажите только --parked-no-route')
+                graphics_menu(remote, files, ROOT/'research/logs/pulse')
+                return
+            deploy(remote, args.action, files, ROOT/'research/logs/pulse', args.dsc, args.show, args.read, args.keys,
                    args.fes, args.gear_map, args.sizes, args.parked_no_route, args.functions, args.observe)
+    except (EOFError, KeyboardInterrupt):
+        parser.exit(1, 'Прервано. Проверьте индикацию и журнал перед повторным запуском.\n')
     except subprocess.CalledProcessError as error:
         parser.exit(1, f'Ошибка SSH или QNX, код {error.returncode}. Проверьте check и log.\n')
     except subprocess.TimeoutExpired:

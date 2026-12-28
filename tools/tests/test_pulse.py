@@ -115,6 +115,24 @@ class Pulse(unittest.TestCase):
         self.assertIn(b'Listening --keys',(self.ram/'events').read_bytes())
         self.deploy('stop')
 
+    def test_graphics_guards(self):
+        for mode in api['PROBES']:
+            for flags in ({}, dict(parked=True, read=True), dict(parked=True, observe=True)):
+                with self.assertRaises(ValueError):
+                    api['deploy'](self.remote, mode, BINARY, self.logs, **flags)
+            self.assertIn(('--'+mode).encode(), api['package']())
+        self.assertFalse(self.app.exists())
+
+    def test_graphics_menu(self):
+        self.old_app()
+        api['deploy'](self.remote, 'deploy', BINARY, self.logs, functions=True)
+        with patch('builtins.input', side_effect=['5','1','OK','4','']):
+            api['graphics_menu'](self.remote, BINARY, self.logs)
+        self.assertIn('Listening --line05', (self.ram/'events').read_text())
+        self.assertFalse((self.ram/'layer.sh').exists())
+        api['deploy'](self.remote,'clear05',BINARY,self.logs,parked=True)
+        self.assertIn('Listening --clear05', (self.ram/'events').read_text())
+
     def test_observe(self):
         self.old_app()
         api['deploy'](self.remote, 'deploy', BINARY, self.logs, observe=True)
