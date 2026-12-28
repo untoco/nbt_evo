@@ -13,9 +13,10 @@ import tempfile
 from nbt_keychain import ssh_command
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / 'releases/pulse/0.4.2'
-SHA = '0a133a0b0fb25d008f7c877abcef78f462caa0488758e3991f66c8f94539f137'
-OLD_SHA = '05c5567a8808e42f8e7a9b4ad03e57e9fa41a03c6f6f66ce7df5d0c6990e07f0'
+PACKAGE = ROOT / 'releases/pulse/0.4.3'
+SHA = '3a8cdbf007a4b35ed42363f8cecac7ebe4f2cdc96fab444103ca71f73bc4abb5'
+OLD_SHA = '0a133a0b0fb25d008f7c877abcef78f462caa0488758e3991f66c8f94539f137'
+SURVEY_SHA = '05c5567a8808e42f8e7a9b4ad03e57e9fa41a03c6f6f66ce7df5d0c6990e07f0'
 BASE_SHA = '7bf5077a1191ca01b75815935742589caf20ddb7a3afcac3fa5806a6c538c0d6'
 DRIVE_SHA = 'da9216b8932ae782a62610817fb847665d65fec6e925dd6d2fb3bab6bd6ba1de'
 KEYS_SHA = 'b703a0959c12249bdb7c85d223bc7b87599c1cd0e96bb190557b328d2df640fa'
@@ -110,7 +111,7 @@ def collect(remote, logs):
                ' key c20 ' in line or ' get e501 ' in line]
     if any(line.startswith('cluster sizes=') for line in lines):
         print('\n'.join(line for line in lines if line.startswith(
-            ('cluster registry ', 'cluster area=', 'cluster error ', 'cluster sizes=', 'grid ', 'exit='))))
+            ('cluster registry ', 'cluster request ', 'cluster area=', 'cluster error ', 'cluster sizes=', 'grid ', 'exit='))))
     elif len(lines) > 25 and summary:
         latest = {}
         for line in lines:
@@ -211,7 +212,7 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
     if installed:
         current = read_app(remote, APP)
         if current != data:
-            version = {DRIVE_SHA: '0.3.3', KEYS_SHA: '0.3.2', PREVIOUS_SHA: '0.3.1', EARLIER_SHA: '0.3.0', BASE_SHA: '0.4.0', OLD_SHA: '0.4.1', LEGACY_SHA: '0.2.0'}.get(sha256(current).hexdigest())
+            version = {DRIVE_SHA: '0.3.3', KEYS_SHA: '0.3.2', PREVIOUS_SHA: '0.3.1', EARLIER_SHA: '0.3.0', BASE_SHA: '0.4.0', SURVEY_SHA: '0.4.1', OLD_SHA: '0.4.2', LEGACY_SHA: '0.2.0'}.get(sha256(current).hexdigest())
             if not version:
                 raise ValueError('Неизвестный файл Pulse. Замена запрещена.')
             previous = current
@@ -234,14 +235,14 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
     if action == 'rollback':
         if not installed:
             raise ValueError('Нет установленного Pulse')
-        if previous is not None and version != '0.4.1':
+        if previous is not None and version != '0.4.2':
             raise ValueError('Установлена более ранняя версия')
         if previous is None:
-            old = (ROOT / 'releases/pulse/0.4.1/pulse').read_bytes()
+            old = (ROOT / 'releases/pulse/0.4.2/pulse').read_bytes()
             if sha256(old).hexdigest() != OLD_SHA:
-                raise ValueError('Неверная контрольная сумма 0.4.1')
+                raise ValueError('Неверная контрольная сумма 0.4.2')
             install(remote, old, data)
-        print('Установлен Pulse 0.4.1 без запуска')
+        print('Установлен Pulse 0.4.2 без запуска')
         return
     if action == 'remove':
         if installed:
