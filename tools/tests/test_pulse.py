@@ -69,7 +69,7 @@ class Pulse(unittest.TestCase):
 
     def old_app(self):
         self.app.mkdir(mode=0o700)
-        old = (TOOLS.parent / 'releases/pulse/0.4.4/pulse').read_bytes()
+        old = (TOOLS.parent / 'releases/pulse/0.4.5/pulse').read_bytes()
         (self.app/'pulse').write_bytes(old)
         (self.app/'pulse').chmod(0o700)
         return old
@@ -115,6 +115,12 @@ class Pulse(unittest.TestCase):
         self.assertIn(b'Listening --keys',(self.ram/'events').read_bytes())
         self.deploy('stop')
 
+    def test_function_ranges(self):
+        raw = b'cluster functions op=c bytes=5\ncluster range=c03-c0a\ncluster functions ranges=2\nexit=0\n'
+        with patch('builtins.print') as output:
+            api['collect'](Mock(return_value=raw), self.logs)
+        self.assertIn('cluster range=c03-c0a', output.call_args_list[0].args[0])
+
     def test_error_summary(self):
         line = 'cluster error fn=c04 op=f code=ff count=48'
         rx = 'rx total=48 parsed=48 E5=0 Vehicle=0 selected=0'
@@ -133,6 +139,13 @@ class Pulse(unittest.TestCase):
                     main()
 
             run('stop')
+            self.old_app()
+            run('deploy', '--functions')
+            self.assertIn('Listening --functions', (self.ram/'events').read_text())
+            self.assertFalse((self.ram/'layer.sh').exists())
+            run('functions')
+            with self.assertRaises(SystemExit):
+                run('deploy', '--functions', '--sizes')
             run('deploy', '--sizes')
             self.assertIn('Listening --sizes', (self.ram/'events').read_text())
             with self.assertRaises(SystemExit) as error:
