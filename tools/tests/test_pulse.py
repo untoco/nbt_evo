@@ -69,7 +69,7 @@ class Pulse(unittest.TestCase):
 
     def old_app(self):
         self.app.mkdir(mode=0o700)
-        old = (TOOLS.parent / 'releases/pulse/0.4.0/pulse').read_bytes()
+        old = (TOOLS.parent / 'releases/pulse/0.4.1/pulse').read_bytes()
         (self.app/'pulse').write_bytes(old)
         (self.app/'pulse').chmod(0o700)
         return old
@@ -114,6 +114,13 @@ class Pulse(unittest.TestCase):
         api['deploy'](self.remote,'deploy',BINARY,self.logs,keys=True)
         self.assertIn(b'Listening --keys',(self.ram/'events').read_bytes())
         self.deploy('stop')
+
+    def test_error_summary(self):
+        line = 'cluster error fn=c04 op=f code=ff count=48'
+        raw = (line + '\ncluster sizes=0 errors=48 malformed=0 conflict=0\nexit=14\n').encode()
+        with patch('builtins.print') as output:
+            api['collect'](Mock(return_value=raw), self.logs)
+        self.assertIn(line, output.call_args_list[0].args[0])
 
     def test_cli_survey(self):
         main = api['main']
