@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch, Mock
 from test_pulse_layer import FAKE
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -113,6 +114,23 @@ class Pulse(unittest.TestCase):
         api['deploy'](self.remote,'deploy',BINARY,self.logs,keys=True)
         self.assertIn(b'Listening --keys',(self.ram/'events').read_bytes())
         self.deploy('stop')
+
+    def test_cli_survey(self):
+        main = api['main']
+        with patch.dict(main.__globals__, connection=Mock(return_value=self.remote),
+                        package=Mock(return_value=BINARY), ROOT=self.root):
+            def run(action, *flags):
+                with patch.object(sys, 'argv', ['pulse', action, '192.0.2.1', *flags]):
+                    main()
+
+            run('stop')
+            run('deploy', '--sizes')
+            self.assertIn('Listening --sizes', (self.ram/'events').read_text())
+            with self.assertRaises(SystemExit) as error:
+                run('grid')
+            self.assertEqual(error.exception.code, 1)
+            run('grid', '--parked-no-route')
+            self.assertIn('Listening --grid', (self.ram/'events').read_text())
 
     def test_survey(self):
         with self.assertRaises(ValueError):

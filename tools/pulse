@@ -325,7 +325,7 @@ def main():
         files = package()
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             deploy(connection(str(args.ip), tmp), args.action, files, ROOT/'research/logs/pulse', args.dsc, args.show, args.read, args.keys,
-                   args.fes, args.gear_map, args.sizes, args.parked)
+                   args.fes, args.gear_map, args.sizes, args.parked_no_route)
     except subprocess.CalledProcessError as error:
         parser.exit(1, f'Ошибка SSH или QNX, код {error.returncode}. Проверьте check и log.\n')
     except subprocess.TimeoutExpired:
