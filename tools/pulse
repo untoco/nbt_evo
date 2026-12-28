@@ -111,7 +111,7 @@ def collect(remote, logs):
                ' key c20 ' in line or ' get e501 ' in line]
     if any(line.startswith('cluster sizes=') for line in lines):
         print('\n'.join(line for line in lines if line.startswith(
-            ('cluster registry ', 'cluster request ', 'cluster area=', 'cluster error ', 'cluster sizes=', 'grid ', 'exit='))))
+            ('cluster registry ', 'cluster request ', 'cluster area=', 'cluster error ', 'cluster sizes=', 'grid ', 'rx total=', 'exit='))))
     elif len(lines) > 25 and summary:
         latest = {}
         for line in lines:
@@ -227,6 +227,7 @@ def deploy(remote, action, data, logs, dsc=None, show=False, read=False, keys=Fa
     if session:
         if remote(SESSION + 'if test -f done; then echo yes; fi').strip() != b'yes':
             raise ValueError('Сеанс не завершён. Используйте log или stop.')
+        print('Предыдущий сеанс Pulse')
         collect(remote, logs)
         names = set(remote(SESSION + 'ls -a1').splitlines())
         if names - {b'stop', b'ended', b'window', b'layer.sh'} != {b'.', b'..', b'events', b'done'}:

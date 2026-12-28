@@ -117,10 +117,12 @@ class Pulse(unittest.TestCase):
 
     def test_error_summary(self):
         line = 'cluster error fn=c04 op=f code=ff count=48'
-        raw = (line + '\ncluster sizes=0 errors=48 malformed=0 conflict=0\nexit=14\n').encode()
+        rx = 'rx total=48 parsed=48 E5=0 Vehicle=0 selected=0'
+        raw = (line + '\ncluster sizes=0 errors=48 malformed=0 conflict=0\n' + rx + '\nexit=14\n').encode()
         with patch('builtins.print') as output:
             api['collect'](Mock(return_value=raw), self.logs)
         self.assertIn(line, output.call_args_list[0].args[0])
+        self.assertIn(rx, output.call_args_list[0].args[0])
 
     def test_cli_survey(self):
         main = api['main']
