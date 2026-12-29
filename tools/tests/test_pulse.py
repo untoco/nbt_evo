@@ -135,9 +135,12 @@ class Pulse(unittest.TestCase):
 
     def test_observe(self):
         self.old_app()
+        old = (TOOLS.parent / 'releases/pulse/0.4.9/pulse').read_bytes()
+        (self.app/'pulse').write_bytes(old)
         api['deploy'](self.remote, 'deploy', BINARY, self.logs, observe=True)
         self.assertIn('Listening --observe', (self.ram/'events').read_text())
         self.assertFalse((self.ram/'layer.sh').exists())
+        self.assertEqual(next(self.app.parent.glob('.pulse-backup-*/pulse')).read_bytes(),old)
         self.deploy('observe')
         self.assertIn('Listening --observe', (self.ram/'events').read_text())
         for flag in ('functions', 'sizes', 'keys', 'show', 'parked'):
@@ -145,7 +148,7 @@ class Pulse(unittest.TestCase):
                 api['deploy'](self.remote, 'deploy', BINARY, self.logs, observe=True, **{flag: True})
 
     def test_observe_summary(self):
-        line = 'cluster swap 06->05 requests=0 results=1'
+        line = 'cluster event ms=40 fn=204 op=6 handle=0102 visible=0\ncluster swap 06->05 requests=0 results=1'
         raw = f'cluster observe ms=20000 terminal=1 matched=1\n{line}\nexit=0\n'.encode()
         with patch('builtins.print') as output:
             api['collect'](Mock(return_value=raw), self.logs)
